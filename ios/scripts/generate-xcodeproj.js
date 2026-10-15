@@ -157,6 +157,9 @@ const watchWidgetIds = {};
 for (const file of watchWidgetSources) {
   watchWidgetIds[file] = { ref: hid('watch-widget-ref:' + file), build: hid('watch-widget-build:' + file) };
 }
+// Phone-only Shared files such as WatchContextSync.swift stay on the app and
+// widget targets via the Shared walk above and must not be added here; this
+// list compiles Shared files into the Watch app and Watch widgets.
 const watchSupportFiles = [
   { name: 'WidgetSnapshot.swift', ref: sharedIds['WidgetSnapshot.swift'].ref },
   { name: 'WatchMirror.swift', ref: sharedIds['WatchMirror.swift'].ref },
