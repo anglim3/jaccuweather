@@ -4,7 +4,8 @@ import Foundation
 ///
 /// Every slot shows the temperature, and the condition when the slot has room.
 /// The rectangular slot adds a UV and wind line when the reading has them.
-/// Inline and corner stay off that line. Humidity stays off every slot.
+/// Circular and corner add a precipitation chance when it is useful. The inline
+/// slot adds it with shorter fallbacks. Humidity stays off every slot.
 /// These strings stay off the glance's sun line.
 enum WatchComplicationCopy {
     /// Slots this complication offers. Circular and rectangular stay first.
@@ -66,13 +67,6 @@ enum WatchComplicationCopy {
         return "\(precip) chance"
     }
 
-    /// Inline slot with the chance appended. Callers that run out of room use `inlineLine`.
-    static func inlineWithPrecip(temperatureF: Double?, conditionText: String, feelsLikeF: Double?, precipChance: Int?, weatherCode: Int?) -> String {
-        let base = inlineLine(temperatureF: temperatureF, conditionText: conditionText, feelsLikeF: feelsLikeF)
-        guard let precip = precipText(chance: precipChance, weatherCode: weatherCode) else { return base }
-        return "\(base) \(precip)"
-    }
-
     /// Percent to show, or nil. Matches the glance strip rule, including a low chance while rain or snow is the condition.
     private static func displayedPrecipPercent(chance: Int?, weatherCode: Int?) -> Int? {
         let percent = clampedPercent(chance)
@@ -98,5 +92,60 @@ enum WatchComplicationCopy {
     /// Nil keeps the condition on that third line.
     static func rectangularDetail(_ metrics: WatchAtmosphere.Metrics) -> String? {
         WatchAtmosphere.detailLine(metrics)
+    }
+
+    /// Longer inline line. Temperature and condition, plus the chance when it is useful.
+    /// Example: `52° Rain 40%`. Faces that cannot fit this use `inlineCompact`, then the temperature.
+    static func inlinePrimary(
+        temperatureF: Double?,
+        conditionText: String,
+        feelsLikeF: Double?,
+        precipChance: Int?,
+        weatherCode: Int?
+    ) -> String {
+        let base = inlineLine(temperatureF: temperatureF, conditionText: conditionText, feelsLikeF: feelsLikeF)
+        guard let percent = inlinePrecipPercent(chance: precipChance, weatherCode: weatherCode) else {
+            return base
+        }
+        return "\(base) \(percent)%"
+    }
+
+    /// Compact inline line for a common face that cannot fit the condition and the chance.
+    /// Example: `52° · 40%`. Temperature only when the chance stays off.
+    static func inlineCompact(temperatureF: Double?, precipChance: Int?, weatherCode: Int?) -> String {
+        let degrees = degrees(temperatureF: temperatureF)
+        guard let percent = inlinePrecipPercent(chance: precipChance, weatherCode: weatherCode) else {
+            return degrees
+        }
+        return "\(degrees) · \(percent)%"
+    }
+
+    /// Chance to show on the inline slot. Nil when it is missing or under the glance-strip cutoff.
+    /// A rain or snow condition still shows a smaller chance, matching those strips.
+    static func inlinePrecipPercent(chance: Int?, weatherCode: Int?) -> Int? {
+        guard let chance else { return nil }
+        let percent = min(100, max(0, chance))
+        let cue = WatchHourlyPlan.cue(code: weatherCode, precipitation: nil, snowfall: nil)
+        guard WatchDailyPlan.showsStripPrecip(probability: percent, cue: cue) else { return nil }
+        return percent
+    }
+
+    /// VoiceOver for the inline slot. The percent is spoken only when that cue is shown.
+    static func inlineSpoken(
+        place: String,
+        temperatureF: Double?,
+        conditionText: String,
+        feelsLikeF: Double?,
+        precipChance: Int?,
+        weatherCode: Int?
+    ) -> String {
+        let placeName = place.isEmpty ? "Jaccuweather" : place
+        let degrees = degrees(temperatureF: temperatureF)
+        let condition = condition(conditionText: conditionText, feelsLikeF: feelsLikeF)
+        let base = "\(placeName), \(degrees), \(condition)"
+        guard let percent = inlinePrecipPercent(chance: precipChance, weatherCode: weatherCode) else {
+            return base
+        }
+        return "\(base), \(percent) percent chance of precipitation"
     }
 }
