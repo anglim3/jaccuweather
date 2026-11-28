@@ -524,9 +524,12 @@ private struct GlassBackground: ViewModifier {
         }
     }
 
+    private static let navyDeep = Color(red: 0.04, green: 0.08, blue: 0.17)
+    private static let skyBlue = Color(red: 0.36, green: 0.58, blue: 0.86)
+
     private var fill: Color {
         switch role {
-        case .hero: return theme.glassStrong
+        case .hero: return Color.white.opacity(0.06)
         case .panel: return theme.card
         case .stat: return theme.stat
         case .chip: return theme.chip
@@ -541,6 +544,16 @@ private struct GlassBackground: ViewModifier {
         }
     }
 
+    private func heroOverlay(_ shape: RoundedRectangle) -> some View {
+        shape.fill(
+            LinearGradient(
+                colors: [Self.skyBlue.opacity(0.26), Self.navyDeep.opacity(0.34)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
@@ -553,35 +566,11 @@ private struct GlassBackground: ViewModifier {
                         shape.fill(Color.black.opacity(0.42))
                     }
                     shape.fill(fill)
-                    if role == .hero {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.05), .clear],
-                                startPoint: .top,
-                                endPoint: UnitPoint(x: 0.5, y: 0.38)
-                            )
-                        )
-                    }
+                    if role == .hero { heroOverlay(shape) }
                 }
             }
             .overlay {
                 shape.strokeBorder(stroke, lineWidth: 1).allowsHitTesting(false)
-            }
-            .overlay(alignment: .topTrailing) {
-                if role == .hero {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [theme.accent.opacity(0.18), .clear],
-                                center: .center,
-                                startRadius: 8,
-                                endRadius: 160
-                            )
-                        )
-                        .frame(width: 280, height: 280)
-                        .offset(x: 70, y: -90)
-                        .allowsHitTesting(false)
-                }
             }
             .clipShape(shape)
             .shadow(

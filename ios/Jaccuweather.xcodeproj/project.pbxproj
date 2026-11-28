@@ -18,7 +18,6 @@
 		8E429C052C49B1E664D404DB /* AlertNotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01689426D79475FEC06BE3EF /* AlertNotificationCoordinator.swift */; };
 		F145D1579DE20D75FF192B5D /* AlertNotificationCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5AAF61D6D26D0E39E5329E /* AlertNotificationCopy.swift */; };
 		9CB6E1620584C8B37D777686 /* AlertsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3790FBD1C49350AD71C40786 /* AlertsService.swift */; };
-		82C28F2ECB2BE23C00C14CB9 /* ConditionsShareCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615AD27E5CE812BD57B14266 /* ConditionsShareCopy.swift */; };
 		EC4D8333ADAC575A91D38F90 /* FavoritesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52A0C722FF04D18341E065B7 /* FavoritesStore.swift */; };
 		2B7A794B7AA457DA72856819 /* FreezeNotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6B15277A3BE83E3499DDD9 /* FreezeNotificationCoordinator.swift */; };
 		F02324BAF1A6D546577C7200 /* FreezeWarningCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D42A8B4E0977CFE66CB103B8 /* FreezeWarningCopy.swift */; };
@@ -42,7 +41,6 @@
 		7C9FF3129439AEAA33626B01 /* WindGustNotificationCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1510A99F80080BFB5070644 /* WindGustNotificationCopy.swift */; };
 		55B66771D05CEA751D959A12 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEF468FD4D08486EDF5453F3 /* Theme.swift */; };
 		32B0E52FB830F2B66E582B1C /* WeatherViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A420AD894AA05069EDD20720 /* WeatherViewModel.swift */; };
-		BBA49305EC09D446F7E510ED /* ConditionsShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C6E1552B92ECA1502D9526 /* ConditionsShareSheet.swift */; };
 		028352BDB244EDD04FEA3D74 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC397C662DCC8FB11473E778 /* ContentView.swift */; };
 		F650C38F7A65EEE6FDACCEC3 /* CurrentConditionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5FD068F45816853034ABDA /* CurrentConditionsView.swift */; };
 		B259D800F862FF53F2E31313 /* ForecastDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C1249F9193C80DA167EE059 /* ForecastDisplay.swift */; };
@@ -242,7 +240,6 @@
 		01689426D79475FEC06BE3EF /* AlertNotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertNotificationCoordinator.swift; sourceTree = "<group>"; };
 		CE5AAF61D6D26D0E39E5329E /* AlertNotificationCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertNotificationCopy.swift; sourceTree = "<group>"; };
 		3790FBD1C49350AD71C40786 /* AlertsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertsService.swift; sourceTree = "<group>"; };
-		615AD27E5CE812BD57B14266 /* ConditionsShareCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionsShareCopy.swift; sourceTree = "<group>"; };
 		52A0C722FF04D18341E065B7 /* FavoritesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesStore.swift; sourceTree = "<group>"; };
 		2F6B15277A3BE83E3499DDD9 /* FreezeNotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreezeNotificationCoordinator.swift; sourceTree = "<group>"; };
 		D42A8B4E0977CFE66CB103B8 /* FreezeWarningCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreezeWarningCopy.swift; sourceTree = "<group>"; };
@@ -266,7 +263,6 @@
 		C1510A99F80080BFB5070644 /* WindGustNotificationCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindGustNotificationCopy.swift; sourceTree = "<group>"; };
 		CEF468FD4D08486EDF5453F3 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		A420AD894AA05069EDD20720 /* WeatherViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherViewModel.swift; sourceTree = "<group>"; };
-		10C6E1552B92ECA1502D9526 /* ConditionsShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionsShareSheet.swift; sourceTree = "<group>"; };
 		DC397C662DCC8FB11473E778 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		3D5FD068F45816853034ABDA /* CurrentConditionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurrentConditionsView.swift; sourceTree = "<group>"; };
 		4C1249F9193C80DA167EE059 /* ForecastDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDisplay.swift; sourceTree = "<group>"; };
@@ -501,7 +497,6 @@
 				01689426D79475FEC06BE3EF /* AlertNotificationCoordinator.swift */,
 				CE5AAF61D6D26D0E39E5329E /* AlertNotificationCopy.swift */,
 				3790FBD1C49350AD71C40786 /* AlertsService.swift */,
-				615AD27E5CE812BD57B14266 /* ConditionsShareCopy.swift */,
 				52A0C722FF04D18341E065B7 /* FavoritesStore.swift */,
 				2F6B15277A3BE83E3499DDD9 /* FreezeNotificationCoordinator.swift */,
 				D42A8B4E0977CFE66CB103B8 /* FreezeWarningCopy.swift */,
@@ -538,7 +533,6 @@
 		9B8A2ECD0A231B7FC909F078 /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				10C6E1552B92ECA1502D9526 /* ConditionsShareSheet.swift */,
 				DC397C662DCC8FB11473E778 /* ContentView.swift */,
 				3D5FD068F45816853034ABDA /* CurrentConditionsView.swift */,
 				4C1249F9193C80DA167EE059 /* ForecastDisplay.swift */,
@@ -731,7 +725,6 @@
 				8E429C052C49B1E664D404DB /* AlertNotificationCoordinator.swift in Sources */,
 				F145D1579DE20D75FF192B5D /* AlertNotificationCopy.swift in Sources */,
 				9CB6E1620584C8B37D777686 /* AlertsService.swift in Sources */,
-				82C28F2ECB2BE23C00C14CB9 /* ConditionsShareCopy.swift in Sources */,
 				EC4D8333ADAC575A91D38F90 /* FavoritesStore.swift in Sources */,
 				2B7A794B7AA457DA72856819 /* FreezeNotificationCoordinator.swift in Sources */,
 				F02324BAF1A6D546577C7200 /* FreezeWarningCopy.swift in Sources */,
@@ -755,7 +748,6 @@
 				7C9FF3129439AEAA33626B01 /* WindGustNotificationCopy.swift in Sources */,
 				55B66771D05CEA751D959A12 /* Theme.swift in Sources */,
 				32B0E52FB830F2B66E582B1C /* WeatherViewModel.swift in Sources */,
-				BBA49305EC09D446F7E510ED /* ConditionsShareSheet.swift in Sources */,
 				028352BDB244EDD04FEA3D74 /* ContentView.swift in Sources */,
 				F650C38F7A65EEE6FDACCEC3 /* CurrentConditionsView.swift in Sources */,
 				B259D800F862FF53F2E31313 /* ForecastDisplay.swift in Sources */,

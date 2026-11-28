@@ -123,7 +123,12 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var locationToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
+        if tab == 0 {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { model.requestDeviceLocation() } label: { Image(systemName: "location.fill") }
+            }
+        }
+        ToolbarItem(placement: .topBarLeading) {
             Button { showSearch = true } label: {
                 Image(systemName: "magnifyingglass")
             }
