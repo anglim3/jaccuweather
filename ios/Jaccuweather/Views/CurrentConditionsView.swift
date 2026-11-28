@@ -11,7 +11,7 @@ struct CurrentConditionsView: View {
     var body: some View {
         TabScreenScroll {
             // Pollen (and its AQI) arrives after the forecast. Keep the Now
-            // column in one stack so the air-quality row is not a lazy insert.
+            // column in one stack so the air-quality tile is not a lazy insert.
             VStack(alignment: .leading, spacing: JWMetrics.sectionGap) {
             if !model.alerts.isEmpty {
                 alertsCard
@@ -25,9 +25,6 @@ struct CurrentConditionsView: View {
                 }
             }
             header
-            if let aqi = USAQIDisplay.from(current: model.pollen?.map("current")) {
-                AirQualityCard(reading: aqi, compact: true)
-            }
             if let message = model.errorMessage {
                 Text(message).font(.footnote).foregroundStyle(.orange)
             }
@@ -79,6 +76,7 @@ struct CurrentConditionsView: View {
         let uvDetail = model.currentUVDetail.isEmpty ? nil : model.currentUVDetail
         let humidity = current?.int("relative_humidity_2m").map { "\($0)%" } ?? "—"
         let dew = temp(current?.number("dewpoint_2m"))
+        let aqi = USAQIDisplay.from(current: model.pollen?.map("current"))
         return WeatherCard(title: "", prominence: .hero) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.locationName.isEmpty ? " " : model.locationName)
@@ -131,20 +129,25 @@ struct CurrentConditionsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 16) {
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow {
                     metricCell(title: "Feels Like", value: temp(current?.number("apparent_temperature")), icon: "thermometer")
                     metricCell(title: "Humidity", value: humidity, detail: "Dew: \(dew)", icon: "humidity")
                 }
-                HStack(alignment: .top, spacing: 16) {
+                GridRow {
                     windCell(current)
                     metricCell(title: "UV Index", value: uvText, detail: uvDetail, icon: "uv-index")
                 }
-                Rectangle()
-                    .fill(theme.divider)
-                    .frame(height: 1)
-                    .padding(.vertical, 2)
-                pressureRow(value: pressure.value, trend: pressure.trend)
+                GridRow {
+                    pressureRow(value: pressure.value, trend: pressure.trend)
+                        .gridCellColumns(2)
+                }
+                if let aqi {
+                    GridRow {
+                        airQualityRow(aqi)
+                            .gridCellColumns(2)
+                    }
+                }
             }
         }
     }
@@ -321,38 +324,49 @@ struct CurrentConditionsView: View {
         .tint(theme.accent)
     }
 
-    private func metricCell(title: String, value: String, detail: String? = nil, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            metricLabel(title, icon: icon)
-            Text(value)
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            if let detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(theme.faint)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+    private static let metricIconSize: CGFloat = 28
+
+    private func metricIcon(_ icon: String) -> some View {
+        SVGIconView(fileName: icon + ".svg", folder: "cards", pointSize: Self.metricIconSize)
+            .frame(width: Self.metricIconSize, height: Self.metricIconSize)
+            .accessibilityHidden(true)
     }
 
-    private func metricLabel(_ title: String, icon: String) -> some View {
-        HStack(spacing: 6) {
-            SVGIconView(fileName: icon + ".svg", folder: "cards", pointSize: 16)
-                .frame(width: 16, height: 16)
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(theme.faint)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-                .fixedSize(horizontal: false, vertical: true)
+    private func metricCell(title: String, value: String, detail: String? = nil, icon: String, compassDegrees: Double? = nil) -> some View {
+        let detailText = detail?.isEmpty == false ? detail : nil
+        return HStack(alignment: .center, spacing: 8) {
+            metricIcon(icon)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(theme.faint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(value)
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                // Always reserve one detail line so every 2x2 tile shares a height.
+                Text(detailText ?? " ")
+                    .font(.caption2)
+                    .foregroundStyle(theme.faint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .opacity(detailText == nil ? 0 : 1)
+                    .accessibilityHidden(detailText == nil)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let compassDegrees {
+                Image(systemName: "location.north.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.accent)
+                    .rotationEffect(.degrees(compassDegrees))
+                    .accessibilityHidden(true)
+            }
         }
+        .jwMetricTile()
+        .accessibilityElement(children: .combine)
     }
 
     private func windCell(_ current: JSONMap?) -> some View {
@@ -362,42 +376,79 @@ struct CurrentConditionsView: View {
         let speedText = speed.map { String(format: "%.0f mph", $0) } ?? "—"
         let detail: String = {
             var parts: [String] = []
-            if let dir { parts.append("From \(WindCompass.label(dir))") }
+            if let dir { parts.append(WindCompass.label(dir)) }
             if let gust { parts.append(String(format: "Gust %.0f", gust)) }
             return parts.joined(separator: " · ")
         }()
-        let spoken = [speedText, detail].filter { !$0.isEmpty }.joined(separator: ", ")
-        return HStack(alignment: .center, spacing: 4) {
-            metricCell(title: "Wind", value: speedText, detail: detail.isEmpty ? nil : detail, icon: "wind")
-            if let dir {
-                Image(systemName: "location.north.fill")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(theme.accent)
-                    .rotationEffect(.degrees(WindCompass.arrowDegrees(dir)))
-                    .accessibilityHidden(true)
-            }
-        }
+        let spokenDetail: String = {
+            var parts: [String] = []
+            if let dir { parts.append("From \(WindCompass.label(dir))") }
+            if let gust { parts.append(String(format: "Gust %.0f", gust)) }
+            return parts.joined(separator: ", ")
+        }()
+        let spoken = [speedText, spokenDetail].filter { !$0.isEmpty }.joined(separator: ", ")
+        return metricCell(
+            title: "Wind", value: speedText, detail: detail.isEmpty ? nil : detail, icon: "wind",
+            compassDegrees: dir.map { WindCompass.arrowDegrees($0) }
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Wind, \(spoken)")
     }
 
+    /// Full-width tile on its own row (5th item), same min height as the 2x2 tiles.
     private func pressureRow(value: String, trend: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            metricLabel("Pressure", icon: "barometer")
-                .layoutPriority(1)
+        HStack(alignment: .center, spacing: 8) {
+            metricIcon("barometer")
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Pressure")
+                    .font(.caption)
+                    .foregroundStyle(theme.faint)
+                    .lineLimit(1)
+                Text(value)
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
             Spacer(minLength: 8)
-            Text(value)
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
             Text(trend)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(trend == "Falling" ? theme.gold : theme.accent)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
+        .jwMetricTile()
         .accessibilityElement(children: .combine)
+    }
+
+    /// Full-width tile under Pressure. Matches that row's height, padding, and icon size.
+    private func airQualityRow(_ reading: USAQIDisplay) -> some View {
+        let tint = JWTone.color(forAQI: reading.colorToken)
+        return HStack(alignment: .center, spacing: 8) {
+            metricIcon("smoke")
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Air Quality")
+                    .font(.caption)
+                    .foregroundStyle(theme.faint)
+                    .lineLimit(1)
+                Text(reading.category)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            Spacer(minLength: 8)
+            Text("\(reading.value)")
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .jwMetricTile()
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("now-air-quality")
+        .accessibilityLabel("Air Quality \(reading.value), \(reading.category)")
     }
 
     private func severityColor(_ severity: String) -> Color {
