@@ -582,6 +582,23 @@ private struct GlassBackground: ViewModifier {
 }
 
 extension View {
+    /// Small bordered tile for metrics inside a hero/panel card. Navy content
+    /// glass (faint fill + thin light border); never system Liquid Glass.
+    func jwMetricTile(minHeight: CGFloat = 58) -> some View {
+        self
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: JWMetrics.radiusSm, style: .continuous)
+                    .fill(Color.white.opacity(0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: JWMetrics.radiusSm, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+            )
+    }
+
     func jwGlass(_ role: GlassRole) -> some View {
         modifier(GlassBackground(role: role))
     }

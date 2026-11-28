@@ -35,8 +35,7 @@ struct ContentView: View {
             .tag(3)
         }
         .tint(theme.accent)
-        .toolbarBackground(.ultraThinMaterial, for: .tabBar)
-        .toolbarColorScheme(.dark, for: .tabBar)
+        .modifier(LegacyTabBarChrome())
         .task { await model.bootstrap() }
         .onAppear {
             if LaunchArgs.showSettings { showSettings = true }
@@ -121,27 +120,27 @@ struct ContentView: View {
         }
     }
 
+    /// Two standard toolbar groups. On iOS 26 the system renders each group as
+    /// its own Liquid Glass capsule (leading: location + search; trailing:
+    /// appearance + settings). No custom glass is applied on top of it.
     @ToolbarContentBuilder
     private var locationToolbar: some ToolbarContent {
-        if tab == 0 {
-            ToolbarItem(placement: .topBarLeading) {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            if tab == 0 {
                 Button { model.requestDeviceLocation() } label: { Image(systemName: "location.fill") }
+                    .accessibilityLabel("Use current location")
             }
-        }
-        ToolbarItem(placement: .topBarLeading) {
             Button { showSearch = true } label: {
                 Image(systemName: "magnifyingglass")
             }
             .accessibilityLabel("Search")
         }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
             Button { model.toggleAppearance() } label: {
                 Image(systemName: model.appearance == .light ? "moon.fill" : "sun.max.fill")
             }
             .accessibilityLabel("Toggle dark/light mode")
             .accessibilityIdentifier("appearance-toggle")
-        }
-        ToolbarItem(placement: .topBarTrailing) {
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape")
             }
@@ -172,6 +171,20 @@ struct ContentView: View {
                 .padding(20)
                 .jwGlass(.panel)
                 .foregroundStyle(theme.text)
+        }
+    }
+}
+
+/// Custom tab bar material only before iOS 26. On iOS 26 the standard TabView
+/// supplies the Liquid Glass tab bar and a custom background would fight it.
+private struct LegacyTabBarChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+        } else {
+            content
+                .toolbarBackground(.ultraThinMaterial, for: .tabBar)
+                .toolbarColorScheme(.dark, for: .tabBar)
         }
     }
 }
