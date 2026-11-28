@@ -141,6 +141,10 @@
 		2BF6A4B9D1994DEBECEDA31E /* JaccuweatherWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 548423933B8D5A1E69568CFF /* JaccuweatherWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		56757283ADC7CD531A61C8DC /* JaccuweatherWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8DA10BC8A6A1463743EAE049 /* JaccuweatherWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0B599F48F21D760D7F43C658 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5723EE59579F37F7262B4135 /* Assets.xcassets */; };
+		3FC82D7F1C2AB91827FAD481 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 45B09C3A3047CF442DBF32E9 /* PrivacyInfo.xcprivacy */; };
+		3E8BD51AF37D3655299EF02D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 45B09C3A3047CF442DBF32E9 /* PrivacyInfo.xcprivacy */; };
+		C027A53F0FCF9F9C3C87470C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 45B09C3A3047CF442DBF32E9 /* PrivacyInfo.xcprivacy */; };
+		DBF4169D3771001E71BEA1BC /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 45B09C3A3047CF442DBF32E9 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -307,6 +311,7 @@
 		C0FFEE01A11CE0FACE000001 /* WatchComplicationCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchComplicationCopy.swift; sourceTree = "<group>"; };
 		C0FFEE01A11CE0FACE000003 /* WatchWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchWidgetsBundle.swift; sourceTree = "<group>"; };
 		C0FFEE01A11CE0FACE000007 /* WatchComplicationGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchComplicationGallery.swift; sourceTree = "<group>"; };
+		45B09C3A3047CF442DBF32E9 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -425,6 +430,7 @@
 				D86418B080BE5EF579DFA1D0 /* WatchMirror.swift */,
 				80C40546336AC0EBDA4987D0 /* WidgetSnapshot.swift */,
 				39C4782FC4A30606584FC1D8 /* WidgetTimelinePlan.swift */,
+				45B09C3A3047CF442DBF32E9 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -678,6 +684,7 @@
 				CE384A472CA2A63A67229074 /* Assets.xcassets in Resources */,
 				F7D9B7E256FF1B1064F57C30 /* Logic in Resources */,
 				428FF652C950A1850CEBA352 /* Icons in Resources */,
+				3FC82D7F1C2AB91827FAD481 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -685,6 +692,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3E8BD51AF37D3655299EF02D /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -693,6 +701,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0B599F48F21D760D7F43C658 /* Assets.xcassets in Resources */,
+				C027A53F0FCF9F9C3C87470C /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -700,6 +709,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DBF4169D3771001E71BEA1BC /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -931,8 +941,9 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -963,8 +974,9 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -990,7 +1002,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -1016,7 +1028,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -1044,6 +1056,7 @@
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = cloud.janglim.jaccuweather;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;
@@ -1077,6 +1090,7 @@
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = cloud.janglim.jaccuweather;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;

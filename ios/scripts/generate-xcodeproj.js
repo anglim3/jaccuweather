@@ -118,6 +118,11 @@ const ids = {
   watchWidgetEmbedPhase: hid('watchWidgetEmbedPhase'),
   watchWidgetProxy: hid('watchWidgetProxy'),
   watchWidgetDep: hid('watchWidgetDep'),
+  privacyManifest: hid('privacyManifest'),
+  privacyAppBuild: hid('privacyAppBuild'),
+  privacyWidgetBuild: hid('privacyWidgetBuild'),
+  privacyWatchBuild: hid('privacyWatchBuild'),
+  privacyWatchWidgetBuild: hid('privacyWatchWidgetBuild'),
   watchConnectivity: hid('watchConnectivity'),
   watchConnectivityAppBuild: hid('watchConnectivityAppBuild'),
   watchConnectivityWatchBuild: hid('watchConnectivityWatchBuild'),
@@ -273,6 +278,7 @@ const widgetSourceBuildPhase = widgetSources
   .join('\n');
 const sharedGroupChildren = sharedSources
   .map((f) => `\t\t\t\t${sharedIds[f].ref} /* ${path.basename(f)} */,`)
+  .concat([`\t\t\t\t${ids.privacyManifest} /* PrivacyInfo.xcprivacy */,`])
   .join('\n');
 const widgetGroupChildren = [
   ...widgetSources.map((f) => `\t\t\t\t${widgetIds[f].ref} /* ${path.basename(f)} */,`),
@@ -304,6 +310,10 @@ ${watchLoaderInWidget}
 ${watchSupportAppBuilds}
 ${watchSupportWidgetBuilds}
 		${ids.assetsBuild} /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.assets} /* Assets.xcassets */; };
+		${ids.privacyAppBuild} /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.privacyManifest} /* PrivacyInfo.xcprivacy */; };
+		${ids.privacyWidgetBuild} /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.privacyManifest} /* PrivacyInfo.xcprivacy */; };
+		${ids.privacyWatchBuild} /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.privacyManifest} /* PrivacyInfo.xcprivacy */; };
+		${ids.privacyWatchWidgetBuild} /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.privacyManifest} /* PrivacyInfo.xcprivacy */; };
 		${ids.logicBuild} /* Logic in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.logicFolder} /* Logic */; };
 		${ids.iconsBuild} /* Icons in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.iconsFolder} /* Icons */; };
 		${ids.jsCoreBuild} /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ${ids.jsCore} /* JavaScriptCore.framework */; };
@@ -677,6 +687,7 @@ ${groupBlock(ids.viewsGroup, 'Views', groups.Views, 'Views')}
 				${ids.assetsBuild} /* Assets.xcassets in Resources */,
 				${ids.logicBuild} /* Logic in Resources */,
 				${ids.iconsBuild} /* Icons in Resources */,
+				${ids.privacyAppBuild} /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -684,6 +695,7 @@ ${groupBlock(ids.viewsGroup, 'Views', groups.Views, 'Views')}
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				${ids.privacyWidgetBuild} /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -692,6 +704,7 @@ ${groupBlock(ids.viewsGroup, 'Views', groups.Views, 'Views')}
 			buildActionMask = 2147483647;
 			files = (
 				${ids.watchAssetsBuild} /* Assets.xcassets in Resources */,
+				${ids.privacyWatchBuild} /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -699,6 +712,7 @@ ${groupBlock(ids.viewsGroup, 'Views', groups.Views, 'Views')}
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				${ids.privacyWatchWidgetBuild} /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -813,8 +827,9 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -842,8 +857,9 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -866,7 +882,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -889,7 +905,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -914,6 +930,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = cloud.janglim.jaccuweather;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;
@@ -944,6 +961,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_WKApplication = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = cloud.janglim.jaccuweather;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;
