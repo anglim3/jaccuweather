@@ -288,7 +288,7 @@ const widgetGroupChildren = [
 
 const signing = `CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = "";`;
 
 const pbxproj = `// !$*UTF8*$!
