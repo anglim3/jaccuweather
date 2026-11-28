@@ -40,7 +40,7 @@ struct CurrentConditionsView: View {
             if let tides = model.tides { tidesCard(tides) }
             }
         }
-        .navigationTitle("Now")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
