@@ -285,7 +285,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(theme.accent)
-                        .jwGlass(.panel)
+                        .jwGlass(.stat)
 
                         Button { clearStored() } label: {
                             Text("Clear stored keys")

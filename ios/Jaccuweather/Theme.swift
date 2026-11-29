@@ -527,10 +527,14 @@ private struct GlassBackground: ViewModifier {
     private static let navyDeep = Color(red: 0.04, green: 0.08, blue: 0.17)
     private static let skyBlue = Color(red: 0.36, green: 0.58, blue: 0.86)
 
+    /// Content cards (hero and panel) share one treatment: faint fill, light
+    /// material, blue-to-navy overlay and the deeper card shadow. Stat and chip
+    /// stay flat because they sit inside cards.
+    private var isCard: Bool { role == .hero || role == .panel }
+
     private var fill: Color {
         switch role {
-        case .hero: return Color.white.opacity(0.06)
-        case .panel: return theme.card
+        case .hero, .panel: return Color.white.opacity(0.06)
         case .stat: return theme.stat
         case .chip: return theme.chip
         }
@@ -559,14 +563,14 @@ private struct GlassBackground: ViewModifier {
         content
             .background {
                 ZStack {
-                    if role == .hero || role == .panel {
-                        shape.fill(.ultraThinMaterial).opacity(role == .hero ? 0.22 : 0.16)
+                    if isCard {
+                        shape.fill(.ultraThinMaterial).opacity(0.22)
                     }
-                    if model.pageSky.needsDarkerGlass && (role == .hero || role == .panel) {
+                    if model.pageSky.needsDarkerGlass && isCard {
                         shape.fill(Color.black.opacity(0.42))
                     }
                     shape.fill(fill)
-                    if role == .hero { heroOverlay(shape) }
+                    if isCard { heroOverlay(shape) }
                 }
             }
             .overlay {
@@ -574,9 +578,9 @@ private struct GlassBackground: ViewModifier {
             }
             .clipShape(shape)
             .shadow(
-                color: .black.opacity(role == .hero ? 0.28 : (role == .panel ? 0.18 : 0)),
-                radius: role == .hero ? 30 : 16,
-                y: role == .hero ? 18 : 8
+                color: .black.opacity(isCard ? 0.28 : 0),
+                radius: isCard ? 30 : 16,
+                y: isCard ? 18 : 8
             )
     }
 }

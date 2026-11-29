@@ -72,7 +72,7 @@ struct WhatsNewSheet: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(theme.accent)
-                    .jwGlass(.panel)
+                    .jwGlass(.stat)
                     .accessibilityIdentifier("whats-new-continue")
                 }
                 .padding(16)
