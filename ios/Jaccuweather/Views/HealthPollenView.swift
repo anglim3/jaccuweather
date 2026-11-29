@@ -10,7 +10,9 @@ struct HealthPollenView: View {
 
     var body: some View {
         TabScreenScroll {
-            if let weather = model.weather {
+            if model.showsWeatherSkeleton {
+                HealthSkeleton().transition(.opacity)
+            } else if let weather = model.weather {
                 // One stack, not a late first child of the screen's lazy stack.
                 // Pollen arrives after the forecast, and a new row inserted above
                 // the Health card stays offscreen at the current scroll offset.
@@ -30,6 +32,7 @@ struct HealthPollenView: View {
                     .foregroundStyle(theme.muted)
             }
         }
+        .jwSkeletonFade(model.showsWeatherSkeleton)
         .navigationTitle("Health")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -98,8 +101,10 @@ struct HealthPollenView: View {
                 } else {
                     unreportedPollen(pollen)
                 }
+            } else if model.pollenPending {
+                PollenRowsSkeleton()
             } else {
-                Text(model.pollenPending ? "Loading pollen…" : "Pollen is unavailable for this place right now.")
+                Text("Pollen is unavailable for this place right now.")
                     .font(.body)
                     .foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)

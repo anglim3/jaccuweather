@@ -36,9 +36,7 @@ struct SearchSheet: View {
                                 }
                                 Spacer(minLength: 8)
                                 if waitingForFix {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .tint(theme.accent)
+                                    SkeletonCircle(size: 18)
                                 }
                             }
                         }
@@ -60,14 +58,8 @@ struct SearchSheet: View {
                     if model.isSearching || model.searchResults.isEmpty == false || CitySearch.shouldSearch(model.searchQuery) {
                         Section {
                             if model.isSearching {
-                                HStack {
-                                    ProgressView()
-                                        .tint(theme.accent)
-                                    Text("Searching")
-                                        .font(.subheadline)
-                                        .foregroundStyle(theme.muted)
-                                }
-                                .listRowBackground(rowFill)
+                                SearchResultsSkeleton()
+                                    .listRowBackground(rowFill)
                             }
                             ForEach(model.searchResults) { place in
                                 Button {

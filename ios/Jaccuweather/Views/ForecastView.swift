@@ -56,9 +56,15 @@ struct ForecastView: View {
     var body: some View {
         TabScreenScroll(scrollTo: LaunchArgs.anchor) {
             ForecastPanel(title: "48-Hour Forecast") {
-                seriesMenu(selection: $hourlyMode, label: "48-hour chart")
+                if hourlySkeleton {
+                    SeriesMenuSkeleton()
+                } else {
+                    seriesMenu(selection: $hourlyMode, label: "48-hour chart")
+                }
             } content: {
-                if model.hourlyRows.isEmpty {
+                if hourlySkeleton {
+                    HourlyForecastSkeleton().transition(.opacity)
+                } else if model.hourlyRows.isEmpty {
                     if let status = forecastStatus {
                         emptyLine(status)
                     }
@@ -68,12 +74,19 @@ struct ForecastView: View {
                         .equatable()
                 }
             }
+            .jwSkeletonFade(hourlySkeleton)
             .id("hourly")
 
             ForecastPanel(title: "14-Day Forecast") {
-                seriesMenu(selection: $dailySeries, label: "14-day chart")
+                if dailySkeleton {
+                    SeriesMenuSkeleton()
+                } else {
+                    seriesMenu(selection: $dailySeries, label: "14-day chart")
+                }
             } content: {
-                if model.dailyRows.isEmpty {
+                if dailySkeleton {
+                    DailyForecastSkeleton().transition(.opacity)
+                } else if model.dailyRows.isEmpty {
                     if model.hourlyRows.isEmpty == false {
                         emptyLine("Daily forecast will appear here.")
                     }
@@ -83,6 +96,7 @@ struct ForecastView: View {
                         .equatable()
                 }
             }
+            .jwSkeletonFade(dailySkeleton)
             .id("daily")
         }
         .navigationTitle("Forecast")
@@ -100,6 +114,14 @@ struct ForecastView: View {
             dailySelection = nil
             dailyTideSelection = nil
         }
+    }
+
+    private var hourlySkeleton: Bool { model.showsWeatherSkeleton }
+
+    /// A half-loaded forecast (hourly in, daily not) keeps its empty line unless forced or switching place.
+    private var dailySkeleton: Bool {
+        model.showsWeatherSkeleton
+            && (LaunchArgs.showSkeleton || model.hidingStalePlace || model.hourlyRows.isEmpty)
     }
 
     private func seriesMenu(selection: Binding<String>, label: String) -> some View {

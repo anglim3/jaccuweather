@@ -273,6 +273,19 @@ final class WeatherViewModel {
     /// True while a newly chosen place is still showing the previous place's readings.
     var hidingStalePlace = false
 
+    /// True while Now, Forecast, and Health show skeleton placeholders.
+    var showsWeatherSkeleton: Bool {
+        SkeletonPolicy.showsWeather(
+            forced: LaunchArgs.showSkeleton,
+            isLoading: isLoading,
+            isLocating: isLocating,
+            hasWeather: weather != nil,
+            showsPlacePrompt: showsPlacePrompt,
+            hidingStalePlace: hidingStalePlace,
+            hasBlockingError: !(errorMessage ?? "").isEmpty
+        )
+    }
+
     var blockingMessage: String? {
         if hidingStalePlace {
             if let errorMessage, !isLoading { return errorMessage }

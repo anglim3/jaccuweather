@@ -39,12 +39,13 @@ struct ContentView: View {
         .modifier(LegacyTabBarChrome())
         .task { await model.bootstrap() }
         .onAppear {
-            if LaunchArgs.showSettings { showSettings = true }
+            // A skeleton capture launch keeps sheets closed.
+            if LaunchArgs.showSettings && !LaunchArgs.showSkeleton { showSettings = true }
             if LaunchArgs.showSearch { showSearch = true }
             let whatsNew = WhatsNewStore(currentVersion: WhatsNewStore.bundleVersion)
             // Always evaluate the store so a fresh install records its version.
             let due = whatsNew.shouldPresentOnLaunch() && !whatsNew.notes.isEmpty
-            if LaunchArgs.showWhatsNew || due {
+            if !LaunchArgs.showSkeleton, LaunchArgs.showWhatsNew || due {
                 showSettings = false
                 showSearch = false
                 showWhatsNew = true
@@ -178,11 +179,6 @@ struct ContentView: View {
             .frame(maxWidth: 360, alignment: .leading)
             .jwGlass(.panel)
             .foregroundStyle(theme.text)
-        } else if let message = model.blockingMessage {
-            ProgressView(message)
-                .padding(20)
-                .jwGlass(.panel)
-                .foregroundStyle(theme.text)
         }
     }
 }

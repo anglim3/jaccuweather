@@ -13,6 +13,11 @@ struct CurrentConditionsView: View {
             // Pollen (and its AQI) arrives after the forecast. Keep the Now
             // column in one stack so the air-quality tile is not a lazy insert.
             VStack(alignment: .leading, spacing: JWMetrics.sectionGap) {
+            if skeleton {
+                NowHeroSkeleton().transition(.opacity)
+                notes
+                MoonCardSkeleton().transition(.opacity)
+            } else {
             if !model.alerts.isEmpty {
                 alertsCard
             } else if model.alertsFailed {
@@ -24,18 +29,15 @@ struct CurrentConditionsView: View {
                         .accessibilityIdentifier("nws-alerts-unavailable")
                 }
             }
-            header
-            if let message = model.errorMessage {
-                Text(message).font(.footnote).foregroundStyle(.orange)
-            }
-            if let note = model.statusNote {
-                Text(note).font(.footnote).foregroundStyle(theme.muted)
-            }
+            header.transition(.opacity)
+            notes
             if !model.precipTiming.isEmpty { precipCard }
             if let snow = model.weeklySnow, !snow.periods.isEmpty { snowCard(snow) }
-            moonCard
+            moonCard.transition(.opacity)
             if let tides = model.tides { tidesCard(tides) }
             }
+            }
+            .jwSkeletonFade(skeleton)
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -64,6 +66,18 @@ struct CurrentConditionsView: View {
         .sheet(isPresented: $showMoon) { MoonSheet() }
         .sheet(item: $selectedAlert, onDismiss: { model.clearRoutedAlert() }) { alert in
             AlertDetailSheet(alert: alert)
+        }
+    }
+
+    private var skeleton: Bool { model.showsWeatherSkeleton }
+
+    @ViewBuilder
+    private var notes: some View {
+        if let message = model.errorMessage {
+            Text(message).font(.footnote).foregroundStyle(.orange)
+        }
+        if let note = model.statusNote {
+            Text(note).font(.footnote).foregroundStyle(theme.muted)
         }
     }
 
