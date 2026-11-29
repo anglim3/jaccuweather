@@ -10,9 +10,11 @@ struct SVGIconView: View {
     let fileName: String
     let folder: String
     var pointSize: CGFloat = 36
+    /// When set, replaces the SVG viewBox so a tight glyph can fill the frame.
+    var contentViewBox: String? = nil
 
     var body: some View {
-        SVGWebIcon(fileName: fileName, folder: folder)
+        SVGWebIcon(fileName: fileName, folder: folder, contentViewBox: contentViewBox)
             .frame(width: pointSize, height: pointSize)
             .accessibilityHidden(true)
     }
@@ -21,13 +23,14 @@ struct SVGIconView: View {
 private struct SVGWebIcon: UIViewRepresentable {
     let fileName: String
     let folder: String
+    var contentViewBox: String? = nil
 
     func makeUIView(context: Context) -> SVGIconHostView {
         SVGWebViewPool.take()
     }
 
     func updateUIView(_ uiView: SVGIconHostView, context: Context) {
-        uiView.configure(folder: folder, fileName: fileName)
+        uiView.configure(folder: folder, fileName: fileName, contentViewBox: contentViewBox)
     }
 
     static func dismantleUIView(_ uiView: SVGIconHostView, coordinator: Void) {
@@ -45,6 +48,7 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
     private let webView: IconWebView
     private var folder = ""
     private var fileName = ""
+    private var contentViewBox: String?
     private var loadedKey = ""
 
     override init(frame: CGRect) {
@@ -78,9 +82,10 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
 
     override var safeAreaInsets: UIEdgeInsets { .zero }
 
-    func configure(folder: String, fileName: String) {
+    func configure(folder: String, fileName: String, contentViewBox: String? = nil) {
         self.folder = folder
         self.fileName = fileName
+        self.contentViewBox = contentViewBox
         loadIfReady()
     }
 
@@ -88,6 +93,7 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
         loadedKey = ""
         folder = ""
         fileName = ""
+        contentViewBox = nil
         webView.stopLoading()
     }
 
@@ -107,9 +113,9 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
         let name = Self.bareName(fileName)
         guard !folder.isEmpty, !name.isEmpty else { return }
         let points = Int(bounds.width.rounded())
-        let key = "\(folder)/\(name)/\(points)"
+        let key = "\(folder)/\(name)/\(points)/\(contentViewBox ?? "")"
         guard key != loadedKey else { return }
-        guard let html = SVGIconDocument.html(folder: folder, fileName: name, points: points) else { return }
+        guard let html = SVGIconDocument.html(folder: folder, fileName: name, points: points, contentViewBox: contentViewBox) else { return }
         loadedKey = key
         webView.scrollView.contentInset = .zero
         webView.loadHTMLString(html, baseURL: SVGIconDocument.baseURL(folder: folder, fileName: name))
@@ -123,12 +129,16 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
 private enum SVGIconDocument {
     private static var pages: [String: String] = [:]
 
-    static func html(folder: String, fileName: String, points: Int) -> String? {
-        let key = "\(folder)/\(fileName)/\(points)"
+    static func html(folder: String, fileName: String, points: Int, contentViewBox: String? = nil) -> String? {
+        let key = "\(folder)/\(fileName)/\(points)/\(contentViewBox ?? "")"
         if let cached = pages[key] { return cached }
         guard let url = locate(folder: folder, fileName: fileName),
-              let svg = try? String(contentsOf: url, encoding: .utf8) else {
+              let raw = try? String(contentsOf: url, encoding: .utf8) else {
             return nil
+        }
+        var svg = raw
+        if let contentViewBox, let range = svg.range(of: #"viewBox="[^"]*""#, options: .regularExpression) {
+            svg.replaceSubrange(range, with: "viewBox=\"\(contentViewBox)\"")
         }
         let px = points
         let html = """

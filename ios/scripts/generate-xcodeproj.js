@@ -7,6 +7,9 @@ function hid(name) {
   return crypto.createHash('sha1').update('jaccuweather:' + name).digest('hex').slice(0, 24).toUpperCase();
 }
 
+// Single source of truth for the marketing version on every target.
+const marketingVersion = '0.5.0';
+
 const root = path.resolve(__dirname, '..');
 const appDir = path.join(root, 'Jaccuweather');
 const widgetDir = path.join(root, 'JaccuweatherWidgets');
@@ -830,7 +833,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -861,7 +864,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -884,7 +887,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -907,7 +910,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -934,7 +937,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -965,7 +968,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -991,7 +994,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_FILE = JaccuweatherWatchWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -1017,7 +1020,7 @@ ${watchWidgetSourceBuildPhase}
 				INFOPLIST_FILE = JaccuweatherWatchWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = ${marketingVersion};
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;

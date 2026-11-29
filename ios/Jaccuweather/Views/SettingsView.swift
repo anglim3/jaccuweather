@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var precipOn = false
     @State private var freezeOn = false
     @State private var windGustOn = false
+    @State private var showWhatsNew = false
 
     private var theme: JWPalette { JWPalette.forScheme(colorScheme) }
 
@@ -21,6 +22,8 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: JWMetrics.sectionGap) {
                     dataSourcesCard
+
+                    whatsNewRow
 
                     WeatherCard(title: "Appearance", titleStyle: .section) {
                         Text("Dark keeps the navy glass. Light follows the forecast and paints the same sky as the website.")
@@ -315,6 +318,9 @@ struct SettingsView: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showWhatsNew) {
+                WhatsNewSheet(store: WhatsNewStore(currentVersion: WhatsNewStore.bundleVersion))
+            }
             .onAppear {
                 load()
                 alertOn = model.alertNotificationsOn
@@ -338,6 +344,32 @@ struct SettingsView: View {
                 if windGustOn != enabled { windGustOn = enabled }
             }
         }
+    }
+
+    private var whatsNewRow: some View {
+        Button { showWhatsNew = true } label: {
+            HStack(spacing: 14) {
+                WhatsNewGlyph(
+                    icon: WhatsNewIconLayout.settingsIcon.icon,
+                    folder: WhatsNewIconLayout.settingsIcon.folder,
+                    size: WhatsNewIconLayout.settingsSize
+                )
+                Text("What's New")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(theme.text)
+                Spacer(minLength: 12)
+                Text(WhatsNewStore.bundleVersion)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .jwGlass(.panel)
+        .accessibilityIdentifier("whats-new-row")
     }
 
     private var dataSourcesCard: some View {

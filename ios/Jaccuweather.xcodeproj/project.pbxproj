@@ -14,6 +14,7 @@
 		D3118620AF38BED6FA129BD5 /* PollenModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 174579754A439E10066DBB45 /* PollenModels.swift */; };
 		9254F1714FB82272F401A69B /* SnowTotals.swift in Sources */ = {isa = PBXBuildFile; fileRef = F59CD4308BDF6199AF5B8708 /* SnowTotals.swift */; };
 		8D208DE728F7FB1A8A14EE70 /* WeatherModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72D01D0D3412D27FD04EB979 /* WeatherModels.swift */; };
+		08A70C34AE2C7337F8996E40 /* WhatsNewStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92FBCF1C604BBDEEF369E467 /* WhatsNewStore.swift */; };
 		70557A3A40C925D7172A2D21 /* APIEndpoints.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF4402717F7DBD5E8BC5CC0D /* APIEndpoints.swift */; };
 		8E429C052C49B1E664D404DB /* AlertNotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01689426D79475FEC06BE3EF /* AlertNotificationCoordinator.swift */; };
 		F145D1579DE20D75FF192B5D /* AlertNotificationCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5AAF61D6D26D0E39E5329E /* AlertNotificationCopy.swift */; };
@@ -51,6 +52,7 @@
 		D12472CA0DAFE3EA9DB72B36 /* SVGIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C331D3CFF0E6949D7CAF81C /* SVGIconView.swift */; };
 		DFBAD5F077D568912360D8A5 /* SearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 756DEF8249B75BEA57074419 /* SearchSheet.swift */; };
 		8EE2C5B05E652FFA6269E47E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4782339DE4F8305360CDF /* SettingsView.swift */; };
+		ABD87C8F5F77FF35DE5224B6 /* WhatsNewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26BC80925B8236FC5019350 /* WhatsNewSheet.swift */; };
 		2030B64F2A17C73FBF6E64AE /* ControlOpen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C41448397A3B92F460854420 /* ControlOpen.swift */; };
 		1DFF93E6978AAD68061E29CF /* OpenNowIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B1A1C2F1C3851654C8B88 /* OpenNowIntent.swift */; };
 		508EFD184C6E3DBB0DF462F4 /* WatchAlertPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 881698EDDA738279E6E7FB90 /* WatchAlertPayload.swift */; };
@@ -236,6 +238,7 @@
 		174579754A439E10066DBB45 /* PollenModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PollenModels.swift; sourceTree = "<group>"; };
 		F59CD4308BDF6199AF5B8708 /* SnowTotals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowTotals.swift; sourceTree = "<group>"; };
 		72D01D0D3412D27FD04EB979 /* WeatherModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherModels.swift; sourceTree = "<group>"; };
+		92FBCF1C604BBDEEF369E467 /* WhatsNewStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNewStore.swift; sourceTree = "<group>"; };
 		AF4402717F7DBD5E8BC5CC0D /* APIEndpoints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIEndpoints.swift; sourceTree = "<group>"; };
 		01689426D79475FEC06BE3EF /* AlertNotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertNotificationCoordinator.swift; sourceTree = "<group>"; };
 		CE5AAF61D6D26D0E39E5329E /* AlertNotificationCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertNotificationCopy.swift; sourceTree = "<group>"; };
@@ -273,6 +276,7 @@
 		1C331D3CFF0E6949D7CAF81C /* SVGIconView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SVGIconView.swift; sourceTree = "<group>"; };
 		756DEF8249B75BEA57074419 /* SearchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchSheet.swift; sourceTree = "<group>"; };
 		A1C4782339DE4F8305360CDF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A26BC80925B8236FC5019350 /* WhatsNewSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNewSheet.swift; sourceTree = "<group>"; };
 		C41448397A3B92F460854420 /* ControlOpen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlOpen.swift; sourceTree = "<group>"; };
 		1A2B1A1C2F1C3851654C8B88 /* OpenNowIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNowIntent.swift; sourceTree = "<group>"; };
 		881698EDDA738279E6E7FB90 /* WatchAlertPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAlertPayload.swift; sourceTree = "<group>"; };
@@ -486,6 +490,7 @@
 				174579754A439E10066DBB45 /* PollenModels.swift */,
 				F59CD4308BDF6199AF5B8708 /* SnowTotals.swift */,
 				72D01D0D3412D27FD04EB979 /* WeatherModels.swift */,
+				92FBCF1C604BBDEEF369E467 /* WhatsNewStore.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -543,6 +548,7 @@
 				1C331D3CFF0E6949D7CAF81C /* SVGIconView.swift */,
 				756DEF8249B75BEA57074419 /* SearchSheet.swift */,
 				A1C4782339DE4F8305360CDF /* SettingsView.swift */,
+				A26BC80925B8236FC5019350 /* WhatsNewSheet.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -721,6 +727,7 @@
 				D3118620AF38BED6FA129BD5 /* PollenModels.swift in Sources */,
 				9254F1714FB82272F401A69B /* SnowTotals.swift in Sources */,
 				8D208DE728F7FB1A8A14EE70 /* WeatherModels.swift in Sources */,
+				08A70C34AE2C7337F8996E40 /* WhatsNewStore.swift in Sources */,
 				70557A3A40C925D7172A2D21 /* APIEndpoints.swift in Sources */,
 				8E429C052C49B1E664D404DB /* AlertNotificationCoordinator.swift in Sources */,
 				F145D1579DE20D75FF192B5D /* AlertNotificationCopy.swift in Sources */,
@@ -758,6 +765,7 @@
 				D12472CA0DAFE3EA9DB72B36 /* SVGIconView.swift in Sources */,
 				DFBAD5F077D568912360D8A5 /* SearchSheet.swift in Sources */,
 				8EE2C5B05E652FFA6269E47E /* SettingsView.swift in Sources */,
+				ABD87C8F5F77FF35DE5224B6 /* WhatsNewSheet.swift in Sources */,
 				2030B64F2A17C73FBF6E64AE /* ControlOpen.swift in Sources */,
 				1DFF93E6978AAD68061E29CF /* OpenNowIntent.swift in Sources */,
 				508EFD184C6E3DBB0DF462F4 /* WatchAlertPayload.swift in Sources */,
@@ -936,7 +944,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -970,7 +978,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = Jaccuweather/Jaccuweather.entitlements;
@@ -996,7 +1004,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -1022,7 +1030,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				CODE_SIGN_ENTITLEMENTS = JaccuweatherWidgets/JaccuweatherWidgets.entitlements;
@@ -1052,7 +1060,7 @@
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -1086,7 +1094,7 @@
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -1115,7 +1123,7 @@
 				INFOPLIST_FILE = JaccuweatherWatchWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;
@@ -1144,7 +1152,7 @@
 				INFOPLIST_FILE = JaccuweatherWatchWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Jaccuweather;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 0.4.0;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cloud.janglim.jaccuweather.watchkitapp.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				ENABLE_DEBUG_DYLIB = NO;

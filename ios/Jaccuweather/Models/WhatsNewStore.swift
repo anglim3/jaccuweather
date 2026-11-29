@@ -1,0 +1,89 @@
+import Foundation
+
+/// One line in a release's notes, with a bundled Meteocon icon.
+struct WhatsNewItem: Equatable {
+    let icon: String
+    let folder: String
+    let text: String
+}
+
+/// Release notes keyed by marketing version. Add a new entry per release.
+enum WhatsNewCatalog {
+    static let releases: [String: [WhatsNewItem]] = [
+        "0.5.0": [
+            WhatsNewItem(icon: "clear-day", folder: "weather", text: "Refreshed main card with a blue gradient"),
+            WhatsNewItem(icon: "sunrise", folder: "cards", text: "Search moved into the location bubble"),
+            WhatsNewItem(icon: "barometer", folder: "cards", text: "Now details as equal-size tiles with bigger icons"),
+            WhatsNewItem(icon: "smoke", folder: "cards", text: "Air Quality tile under Pressure"),
+            WhatsNewItem(icon: "clear-night", folder: "weather", text: "Liquid Glass tab bar and toolbar on iOS 26"),
+            WhatsNewItem(icon: "wind", folder: "cards", text: "Share button removed")
+        ]
+    ]
+
+    static func notes(for version: String) -> [WhatsNewItem] {
+        releases[version] ?? []
+    }
+}
+
+/// Decides when the What's New sheet appears and remembers the last version seen.
+struct WhatsNewStore {
+    static let lastSeenKey = "whatsNewLastSeenVersion"
+
+    /// UserDefaults keys the 0.4 app already wrote after real use.
+    /// Presence of any of these means this is an upgrade, not a fresh install.
+    static let priorUseKeys = [
+        "jaccuweather.placePreference.v1",
+        "weatherFavorites",
+        "jaccuweather-theme",
+        "jaccuweather.alertNotifications.preference",
+        "jaccuweather.precipNotifications.preference",
+        "jaccuweather.freezeNotifications.preference",
+        "jaccuweather.windGustNotifications.preference"
+    ]
+
+    let defaults: UserDefaults
+    let currentVersion: String
+
+    init(defaults: UserDefaults = .standard, currentVersion: String) {
+        self.defaults = defaults
+        self.currentVersion = currentVersion
+    }
+
+    /// Version string the app reports at runtime.
+    static var bundleVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+    }
+
+    var lastSeenVersion: String? {
+        defaults.string(forKey: Self.lastSeenKey)
+    }
+
+    /// True when this defaults suite already has state from a previous session.
+    var hasPriorUseData: Bool {
+        Self.priorUseKeys.contains { defaults.object(forKey: $0) != nil }
+    }
+
+    /// Launch-only check. A truly fresh install records the version and stays quiet.
+    /// A missing last-seen key still presents when prior-use data is present, so
+    /// an upgrade from a build that never stored last-seen is not skipped.
+    func shouldPresentOnLaunch() -> Bool {
+        if let seen = lastSeenVersion {
+            return seen != currentVersion
+        }
+        if hasPriorUseData {
+            return true
+        }
+        recordCurrentVersion()
+        return false
+    }
+
+    /// Call when the sheet is dismissed, by button or swipe.
+    func recordCurrentVersion() {
+        defaults.set(currentVersion, forKey: Self.lastSeenKey)
+    }
+
+    /// Notes for the running version. Used by launch and by Settings reopen.
+    var notes: [WhatsNewItem] {
+        WhatsNewCatalog.notes(for: currentVersion)
+    }
+}
