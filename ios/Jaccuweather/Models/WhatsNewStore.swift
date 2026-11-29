@@ -11,12 +11,14 @@ struct WhatsNewItem: Equatable {
 enum WhatsNewCatalog {
     static let releases: [String: [WhatsNewItem]] = [
         "0.5.0": [
-            WhatsNewItem(icon: "clear-day", folder: "weather", text: "Refreshed main card with a blue gradient"),
             WhatsNewItem(icon: "sunrise", folder: "cards", text: "Search moved into the location bubble"),
             WhatsNewItem(icon: "barometer", folder: "cards", text: "Now details as equal-size tiles with bigger icons"),
             WhatsNewItem(icon: "smoke", folder: "cards", text: "Air Quality tile under Pressure"),
             WhatsNewItem(icon: "clear-night", folder: "weather", text: "Liquid Glass tab bar and toolbar on iOS 26"),
             WhatsNewItem(icon: "wind", folder: "cards", text: "Share button removed")
+        ],
+        "0.5.1": [
+            WhatsNewItem(icon: "clear-day", folder: "weather", text: "Cards now use one flat color")
         ]
     ]
 
@@ -51,7 +53,7 @@ struct WhatsNewStore {
 
     /// Version string the app reports at runtime.
     static var bundleVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.1"
     }
 
     var lastSeenVersion: String? {
