@@ -51,7 +51,11 @@ struct RadarView: View {
                     .allowsHitTesting(false)
             }
             .overlay {
-                if mosaic == nil { unavailableBanner }
+                if mosaic == nil {
+                    unavailableBanner
+                } else if radarLoading {
+                    RadarMapSkeleton()
+                }
             }
             .overlay(alignment: .topLeading) {
                 Text(model.locationName)
@@ -76,9 +80,14 @@ struct RadarView: View {
                     unavailableCopy
                 } else {
                     playbackControls
-                    Text(timeLabel)
-                        .font(.subheadline.weight(.medium).monospacedDigit())
-                        .foregroundStyle(theme.text)
+                    if radarLoading {
+                        SkeletonBar(width: 120, height: 14)
+                            .frame(minHeight: 20)
+                    } else {
+                        Text(timeLabel)
+                            .font(.subheadline.weight(.medium).monospacedDigit())
+                            .foregroundStyle(theme.text)
+                    }
                     intensityLegend
                     Link(destination: APIEndpoints.noaaRadarCredit) {
                         Text("NOAA / NWS MRMS")
@@ -181,6 +190,8 @@ struct RadarView: View {
                 )
                 .tint(theme.accent)
                 .accessibilityLabel("Radar time")
+            } else if radarLoading {
+                SkeletonBar(width: 96, height: 10)
             } else {
                 Text(statusLine)
                     .font(.caption)
@@ -223,6 +234,9 @@ struct RadarView: View {
         ("Heavy", Color(red: 245 / 255, green: 130 / 255, blue: 40 / 255)),
         ("Intense", Color(red: 230 / 255, green: 50 / 255, blue: 55 / 255))
     ]
+
+    /// No frames yet and nothing has failed.
+    private var radarLoading: Bool { noaaFrames.isEmpty && noaaError == nil }
 
     private var statusLine: String {
         if noaaFrames.isEmpty { return noaaError ?? "Loading radar…" }

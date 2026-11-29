@@ -11,6 +11,8 @@ enum LaunchArgs {
     static var showSettings: Bool { value("settings") == "1" }
     static var showSearch: Bool { value("search") == "1" }
     static var showWhatsNew: Bool { value("whatsNew") == "1" }
+    /// Forces skeleton placeholders on Now, Forecast, and Health so a launch can capture them.
+    static var showSkeleton: Bool { value("skeleton") == "1" }
     #if DEBUG
     static var alertSample: Bool { value("alertSample") == "1" }
     static var precipSample: Bool { value("precipSample") == "1" }
