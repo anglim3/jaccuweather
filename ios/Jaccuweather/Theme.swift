@@ -524,11 +524,10 @@ private struct GlassBackground: ViewModifier {
         }
     }
 
-    private static let navyDeep = Color(red: 0.04, green: 0.08, blue: 0.17)
     private static let skyBlue = Color(red: 0.36, green: 0.58, blue: 0.86)
 
     /// Content cards (hero and panel) share one treatment: faint fill, light
-    /// material, blue-to-navy overlay and the deeper card shadow. Stat and chip
+    /// material, flat sky-blue overlay (no gradient) and the deeper card shadow. Stat and chip
     /// stay flat because they sit inside cards.
     private var isCard: Bool { role == .hero || role == .panel }
 
@@ -549,13 +548,7 @@ private struct GlassBackground: ViewModifier {
     }
 
     private func heroOverlay(_ shape: RoundedRectangle) -> some View {
-        shape.fill(
-            LinearGradient(
-                colors: [Self.skyBlue.opacity(0.26), Self.navyDeep.opacity(0.34)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+        shape.fill(Self.skyBlue.opacity(0.26))
     }
 
     func body(content: Content) -> some View {

@@ -17,6 +17,16 @@ test('panel shares the hero glass treatment', () => {
   assert.match(theme, /radius: isCard \? 30 : 16/);
 });
 
+test('card overlay is a flat solid top-color fill', () => {
+  const i = theme.indexOf('func heroOverlay');
+  assert.ok(i >= 0);
+  const body = theme.slice(i).split(/\n    func body/)[0];
+  assert.match(body, /shape\.fill\(Self\.skyBlue\.opacity\(0\.26\)\)/);
+  assert.doesNotMatch(body, /LinearGradient|Gradient/);
+  assert.doesNotMatch(body, /navyDeep/);
+  assert.doesNotMatch(theme, /navyDeep/);
+});
+
 test('inner tiles do not use card glass', () => {
   for (const name of ['jwMetricTile', 'jwInsetTile']) {
     const i = theme.indexOf(`func ${name}`);
