@@ -85,8 +85,8 @@ test('project: no team id, version unchanged, WeatherKit files only in phone tar
   const teams = pbx.match(/DEVELOPMENT_TEAM = .*;/g) || [];
   assert.ok(teams.length > 0);
   for (const t of teams) assert.equal(t, 'DEVELOPMENT_TEAM = "";');
-  assert.ok(pbx.includes('MARKETING_VERSION = 0.5.0;'));
-  assert.ok(!/MARKETING_VERSION = (?!0\.5\.0;)/.test(pbx));
+  assert.ok(pbx.includes('MARKETING_VERSION = 0.5.1;'));
+  assert.ok(!/MARKETING_VERSION = (?!0\.5\.1;)/.test(pbx));
   for (const name of ['WeatherKitMapping.swift', 'WeatherKitClient.swift', 'PrecipTimingCopy.swift']) {
     const builds = pbx.match(new RegExp(`${name} in Sources \\*/ = \\{isa = PBXBuildFile`, 'g')) || [];
     assert.equal(builds.length, 2, `${name} builds into the app and the widget only`);
