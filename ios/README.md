@@ -54,6 +54,14 @@ Install the app, then:
 2. If the widget says to choose a place, touch and hold it, tap **Edit Widget**, and search for a city or enter coordinates.
 3. Lock Screen: long-press, tap **Customize**, and add the circular or rectangular Jaccuweather accessory. It uses the same place.
 
+### Data sources (Apple Weather and Open-Meteo)
+
+The iPhone app uses Apple WeatherKit for the current conditions and for the next-hour minute-by-minute precipitation line (for example "Rain expected around 4:15 PM"). Open-Meteo still supplies the hourly and daily charts, the ensemble, snow totals, sun and moon, air quality, and the pollen fallback. NWS alerts and NOAA radar are unchanged. When WeatherKit is not available (no entitlement, Simulator, offline, timeout, rate limit, or an unsupported region) the app silently shows the Open-Meteo values. When Apple Weather is the source, the Now tab shows the Apple Weather mark and a legal link, and Settings → Data sources always attempts to show them.
+
+The Home Screen and Lock Screen widgets use WeatherKit for the current temperature, feels-like, and condition, and keep the high, low, and hint from Open-Meteo. If WeatherKit fails they behave as before. Weather icons stay Meteocons, chosen from the WMO code that each WeatherKit condition maps to. The Apple Watch targets do not use WeatherKit and stay on Open-Meteo.
+
+WeatherKit needs the **WeatherKit** capability on the app ID and on the widget extension ID (Certificates, Identifiers & Profiles → Identifiers → App Services). The `com.apple.developer.weatherkit` entitlement is already in both `.entitlements` files. A free Personal Team cannot provision it, so on that setup the app and widgets stay on Open-Meteo. A Debug launch can show the Apple Weather path without the service with `-weatherKitFixture 1`.
+
 ### Control Center
 
 iOS 18 and later. The same widget extension provides an **Open Jaccuweather** control. Add it from Control Center’s control gallery (open Control Center, touch and hold, then add a control, and search Jaccuweather). Tapping it runs an app intent that opens the Now tab for the place the app already has loaded. The URL `jaccuweather://now` selects that same tab.

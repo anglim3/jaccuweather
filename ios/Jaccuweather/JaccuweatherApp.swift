@@ -18,6 +18,8 @@ enum LaunchArgs {
     static var precipSample: Bool { value("precipSample") == "1" }
     static var freezeSample: Bool { value("freezeSample") == "1" }
     static var windSample: Bool { value("windSample") == "1" }
+    /// Uses a fixed Apple Weather reading instead of calling WeatherKit.
+    static var weatherKitFixture: Bool { value("weatherKitFixture") == "1" }
     /// Drop `us_aqi` after fetch so the Air Quality card stays hidden.
     static var omitAqi: Bool { value("aqi") == "omit" }
     /// Opens the first day row so a debug launch can show the tucked detail.
@@ -27,6 +29,7 @@ enum LaunchArgs {
     static var precipSample: Bool { false }
     static var freezeSample: Bool { false }
     static var windSample: Bool { false }
+    static var weatherKitFixture: Bool { false }
     static var omitAqi: Bool { false }
     static var expandsForecastDetail: Bool { false }
     #endif
