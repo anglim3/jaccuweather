@@ -9,7 +9,7 @@ struct CurrentConditionsView: View {
     private var theme: JWPalette { JWPalette.forScheme(colorScheme) }
 
     var body: some View {
-        TabScreenScroll {
+        TabScreenScroll(scrollTo: LaunchArgs.anchor) {
             // Pollen (and its AQI) arrives after the forecast. Keep the Now
             // column in one stack so the air-quality tile is not a lazy insert.
             VStack(alignment: .leading, spacing: JWMetrics.sectionGap) {
@@ -31,10 +31,14 @@ struct CurrentConditionsView: View {
             }
             header.transition(.opacity)
             notes
-            if !model.precipTiming.isEmpty { precipCard }
+            if !model.precipTiming.isEmpty { precipCard.id("precip") }
             if let snow = model.weeklySnow, !snow.periods.isEmpty { snowCard(snow) }
             moonCard.transition(.opacity)
             if let tides = model.tides { tidesCard(tides) }
+            if model.currentFromAppleWeather {
+                AppleWeatherAttributionView()
+                    .padding(.horizontal, 4)
+            }
             }
             }
             .jwSkeletonFade(skeleton)

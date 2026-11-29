@@ -53,6 +53,13 @@
 		DFBAD5F077D568912360D8A5 /* SearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 756DEF8249B75BEA57074419 /* SearchSheet.swift */; };
 		8EE2C5B05E652FFA6269E47E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4782339DE4F8305360CDF /* SettingsView.swift */; };
 		ABD87C8F5F77FF35DE5224B6 /* WhatsNewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26BC80925B8236FC5019350 /* WhatsNewSheet.swift */; };
+		43988502903049B58ADC48C3 /* AppleWeatherAttributionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21A5110333917FC21E4B4D1 /* AppleWeatherAttributionView.swift */; };
+		C32B5EE4BE3EA666FF2D31F8 /* PrecipTimingCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B2760ED28746870134E5382 /* PrecipTimingCopy.swift */; };
+		931CFE4A9AC2A9167AC0DF89 /* WeatherKitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4ACC848EEDD77E307067FC7 /* WeatherKitClient.swift */; };
+		03A1F8CCDB3DB68A2B38498A /* WeatherKitMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4BB0EE2DB0ED878C1388AA8 /* WeatherKitMapping.swift */; };
+		5B6F4110114C8B10D7BDA269 /* PrecipTimingCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B2760ED28746870134E5382 /* PrecipTimingCopy.swift */; };
+		5D26C38CE3A7017CF4A298B6 /* WeatherKitClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4ACC848EEDD77E307067FC7 /* WeatherKitClient.swift */; };
+		D05A63696C9C436F04F7E695 /* WeatherKitMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4BB0EE2DB0ED878C1388AA8 /* WeatherKitMapping.swift */; };
 		CE1C5381F9B62D20A4D50E6B /* SkeletonPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16229C1BB6ED1BF261A6A097 /* SkeletonPolicy.swift */; };
 		C7B588FC4B5D0584990039D0 /* SkeletonViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B53AF833601408A94ADFB4FF /* SkeletonViews.swift */; };
 		2030B64F2A17C73FBF6E64AE /* ControlOpen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C41448397A3B92F460854420 /* ControlOpen.swift */; };
@@ -279,6 +286,10 @@
 		756DEF8249B75BEA57074419 /* SearchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchSheet.swift; sourceTree = "<group>"; };
 		A1C4782339DE4F8305360CDF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A26BC80925B8236FC5019350 /* WhatsNewSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhatsNewSheet.swift; sourceTree = "<group>"; };
+		F21A5110333917FC21E4B4D1 /* AppleWeatherAttributionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleWeatherAttributionView.swift; sourceTree = "<group>"; };
+		1B2760ED28746870134E5382 /* PrecipTimingCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrecipTimingCopy.swift; sourceTree = "<group>"; };
+		A4ACC848EEDD77E307067FC7 /* WeatherKitClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherKitClient.swift; sourceTree = "<group>"; };
+		E4BB0EE2DB0ED878C1388AA8 /* WeatherKitMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherKitMapping.swift; sourceTree = "<group>"; };
 		16229C1BB6ED1BF261A6A097 /* SkeletonPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkeletonPolicy.swift; sourceTree = "<group>"; };
 		B53AF833601408A94ADFB4FF /* SkeletonViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkeletonViews.swift; sourceTree = "<group>"; };
 		C41448397A3B92F460854420 /* ControlOpen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlOpen.swift; sourceTree = "<group>"; };
@@ -434,6 +445,9 @@
 				D86418B080BE5EF579DFA1D0 /* WatchMirror.swift */,
 				80C40546336AC0EBDA4987D0 /* WidgetSnapshot.swift */,
 				39C4782FC4A30606584FC1D8 /* WidgetTimelinePlan.swift */,
+				1B2760ED28746870134E5382 /* PrecipTimingCopy.swift */,
+				A4ACC848EEDD77E307067FC7 /* WeatherKitClient.swift */,
+				E4BB0EE2DB0ED878C1388AA8 /* WeatherKitMapping.swift */,
 				45B09C3A3047CF442DBF32E9 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Shared;
@@ -555,6 +569,7 @@
 				16229C1BB6ED1BF261A6A097 /* SkeletonPolicy.swift */,
 				B53AF833601408A94ADFB4FF /* SkeletonViews.swift */,
 				A26BC80925B8236FC5019350 /* WhatsNewSheet.swift */,
+				F21A5110333917FC21E4B4D1 /* AppleWeatherAttributionView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -784,6 +799,10 @@
 				0CDDD9FA787F9B967DA896DF /* WatchMirror.swift in Sources */,
 				9A0BDCD75A45B4A3E9E7B1C6 /* WidgetSnapshot.swift in Sources */,
 				2D6C7C1D977250AFE2C627F0 /* WidgetTimelinePlan.swift in Sources */,
+				43988502903049B58ADC48C3 /* AppleWeatherAttributionView.swift in Sources */,
+				C32B5EE4BE3EA666FF2D31F8 /* PrecipTimingCopy.swift in Sources */,
+				931CFE4A9AC2A9167AC0DF89 /* WeatherKitClient.swift in Sources */,
+				03A1F8CCDB3DB68A2B38498A /* WeatherKitMapping.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -806,6 +825,9 @@
 				B1D8D8E50B2F952C948842BA /* WatchMirror.swift in Sources */,
 				79350FEBEC637061A4916F18 /* WidgetSnapshot.swift in Sources */,
 				E3AE4CB7D6AAF60110BFC9DB /* WidgetTimelinePlan.swift in Sources */,
+				5B6F4110114C8B10D7BDA269 /* PrecipTimingCopy.swift in Sources */,
+				5D26C38CE3A7017CF4A298B6 /* WeatherKitClient.swift in Sources */,
+				D05A63696C9C436F04F7E695 /* WeatherKitMapping.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

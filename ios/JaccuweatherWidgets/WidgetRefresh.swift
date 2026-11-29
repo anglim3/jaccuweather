@@ -13,6 +13,43 @@ enum WidgetCurrentRefresh {
     }
 
     static func refresh(_ snapshot: WidgetConditionsSnapshot) async -> WidgetConditionsSnapshot? {
+        #if os(iOS)
+        // This file is also compiled for the Watch targets, which never use WeatherKit.
+        async let appleWeather = WeatherKitClient.load(
+            latitude: snapshot.latitude,
+            longitude: snapshot.longitude,
+            includeMinute: false,
+            timeout: 10
+        )
+        let openMeteo = await refreshFromOpenMeteo(snapshot)
+        guard let reading = (await appleWeather)?.current else { return openMeteo }
+        return applying(reading, to: openMeteo ?? snapshot, hasOpenMeteo: openMeteo != nil)
+        #else
+        return await refreshFromOpenMeteo(snapshot)
+        #endif
+    }
+
+    #if os(iOS)
+    /// Current fields come from the Apple Weather reading. High, low, hint, and chance stay as they were.
+    private static func applying(
+        _ reading: WeatherKitCurrentReading,
+        to base: WidgetConditionsSnapshot,
+        hasOpenMeteo: Bool
+    ) -> WidgetConditionsSnapshot {
+        let code = WeatherKitMapping.wmoCode(conditionRaw: reading.conditionRaw)
+        var next = base
+        next.temperatureF = WeatherKitMapping.fahrenheit(fromCelsius: reading.temperatureC)
+        next.feelsLikeF = WeatherKitMapping.fahrenheit(fromCelsius: reading.apparentTemperatureC)
+        next.weatherCode = code
+        next.isDay = reading.isDaylight
+        next.conditionText = WidgetWeatherCode.shortText(code)
+        next.symbolName = WidgetWeatherCode.symbol(code: code, isDay: reading.isDaylight)
+        if !hasOpenMeteo { next.fetchedAt = Date() }
+        return next
+    }
+    #endif
+
+    private static func refreshFromOpenMeteo(_ snapshot: WidgetConditionsSnapshot) async -> WidgetConditionsSnapshot? {
         guard let url = forecastURL(for: snapshot) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData

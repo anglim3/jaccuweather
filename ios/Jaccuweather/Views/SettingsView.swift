@@ -374,7 +374,7 @@ struct SettingsView: View {
 
     private var dataSourcesCard: some View {
         WeatherCard(title: "Data sources", titleStyle: .section) {
-            Text("Forecasts, air quality, and the pollen fallback come from Open-Meteo. Ensemble values are averaged for display.")
+            Text("Current conditions and next-hour precipitation come from Apple Weather when it is available. Forecasts, the ensemble, air quality, and the pollen fallback come from Open-Meteo. Ensemble values are averaged for display.")
                 .font(.footnote)
                 .foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -401,6 +401,8 @@ struct SettingsView: View {
                     .underline()
             }
             .accessibilityIdentifier("nws-disclaimer-credit")
+            AppleWeatherAttributionView()
+                .padding(.top, 6)
         }
         .tint(theme.accent)
     }

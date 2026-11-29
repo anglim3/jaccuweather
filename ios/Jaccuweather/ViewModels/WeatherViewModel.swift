@@ -219,6 +219,8 @@ final class WeatherViewModel {
     var dailyRows: [DayRow] = []
     var sun: SunSnapshot?
     var precipTiming = ""
+    /// True when the current conditions and next-hour line came from Apple Weather.
+    var currentFromAppleWeather = false
     var weeklySnow: WeeklySnowSummary?
     var pressureText = "—"
     var pressureTrend = "Steady"
@@ -671,9 +673,9 @@ final class WeatherViewModel {
         }
 
         do {
-            let (bundle, derived) = try await weatherTask.value
+            let (bundle, derived, source) = try await weatherTask.value
             guard serial == refreshSerial else { return }
-            apply(derived, bundle: bundle)
+            apply(derived, bundle: bundle, source: source)
             publishSnow(from: derived.daily, latitude: lat, longitude: lon, serial: serial)
             if followsDeviceLocation && !sessionPinsLocation {
                 rememberDevicePlace()
@@ -938,6 +940,7 @@ final class WeatherViewModel {
         health = nil
         weeklySnow = nil
         precipTiming = ""
+        currentFromAppleWeather = false
         moon = MoonSnapshot()
         pressureText = "—"
         pressureTrend = "Steady"
@@ -985,8 +988,9 @@ final class WeatherViewModel {
         }
     }
 
-    private func apply(_ derived: DerivedForecast, bundle: WeatherBundle) {
+    private func apply(_ derived: DerivedForecast, bundle: WeatherBundle, source: CurrentSource) {
         hidingStalePlace = false
+        currentFromAppleWeather = source == .appleWeather
         weather = bundle
         hourlyRows = derived.hourly
         dailyRows = derived.daily
@@ -1200,13 +1204,81 @@ final class WeatherViewModel {
     }
 }
 
+extension HourRow {
+    var timingHour: PrecipTimingHour {
+        PrecipTimingHour(time: time, clock: clock, precip: precip, snow: snow)
+    }
+}
+
+/// Where the current conditions and next-hour precipitation line came from.
+enum CurrentSource {
+    case appleWeather
+    case openMeteo
+}
+
 private enum ForecastWork {
-    static func load(latitude: Double, longitude: Double) async throws -> (WeatherBundle, DerivedForecast) {
+    static func load(latitude: Double, longitude: Double) async throws -> (WeatherBundle, DerivedForecast, CurrentSource) {
+        async let appleWeather = Self.appleWeather(latitude: latitude, longitude: longitude)
         let bundle = try await WeatherService().ensemble(latitude: latitude, longitude: longitude)
         let aligned = bundle.alignedToLocationHour()
-        let derived = DerivedForecast.build(aligned, latitude: latitude, longitude: longitude)
-        return (aligned, derived)
+        guard let kit = await appleWeather else {
+            let derived = DerivedForecast.build(aligned, latitude: latitude, longitude: longitude)
+            return (aligned, derived, .openMeteo)
+        }
+        // Any WeatherKit failure returned nil above and kept the Open-Meteo values.
+        var payload = aligned.root.raw
+        payload["current"] = WeatherKitMapping.overlay(current: aligned.current.raw, with: kit.current)
+        let merged = WeatherBundle(root: JSONMap(payload))
+        var derived = DerivedForecast.build(merged, latitude: latitude, longitude: longitude)
+        derived.precipTiming = PrecipTimingCopy.combinedLine(
+            minutes: kit.minutes,
+            hours: derived.hourly.map(\.timingHour),
+            now: Date(),
+            utcOffsetSeconds: merged.utcOffset
+        )
+        if let label = WeatherKitMapping.pressureTrendLabel(kit.current.pressureTrend) {
+            derived.pressureTrend = label
+        }
+        return (merged, derived, .appleWeather)
     }
+
+    private static func appleWeather(latitude: Double, longitude: Double) async -> WeatherKitResult? {
+        #if DEBUG
+        if LaunchArgs.weatherKitFixture { return fixture(now: Date()) }
+        #endif
+        return await WeatherKitClient.load(latitude: latitude, longitude: longitude, includeMinute: true)
+    }
+
+    #if DEBUG
+    /// Fixed reading for screenshots: 47°F, partly cloudy, rain about 20 minutes out.
+    private static func fixture(now: Date) -> WeatherKitResult {
+        let reading = WeatherKitCurrentReading(
+            temperatureC: (47 - 32) * 5 / 9,
+            apparentTemperatureC: (44 - 32) * 5 / 9,
+            dewPointC: (40 - 32) * 5 / 9,
+            humidityFraction: 0.72,
+            windSpeedKph: 14,
+            windGustKph: 26,
+            windDirectionDegrees: 220,
+            pressureHPa: 1012,
+            pressureTrend: "falling",
+            uvIndex: 2,
+            isDaylight: true,
+            conditionRaw: "partlyCloudy",
+            cloudCoverFraction: 0.55,
+            asOf: now
+        )
+        let minutes = (0..<60).map { offset in
+            PrecipTimingMinute(
+                date: now.addingTimeInterval(Double(offset) * 60),
+                kindRaw: offset >= 20 ? "rain" : "none",
+                chance: offset >= 20 ? 0.8 : 0.1,
+                intensityMmPerHour: offset >= 20 ? 1.2 : 0
+            )
+        }
+        return WeatherKitResult(current: reading, minutes: minutes)
+    }
+    #endif
 }
 
 struct DerivedForecast {
@@ -1416,15 +1488,7 @@ struct DerivedForecast {
             )
         }
 
-        var precip = "No precipitation expected in the next 48 hours"
-        if let first = hourly.first(where: { ($0.precip ?? 0) > 0 }) {
-            let kind = (first.snow ?? 0) > 0 ? "Snow" : "Rain"
-            if first.id == hourly.first?.id {
-                precip = "\(kind) is currently falling"
-            } else {
-                precip = "\(kind) expected around \(first.clock)"
-            }
-        }
+        let precip = PrecipTimingCopy.hourlyLine(hours: hourly.map(\.timingHour))
 
         var pressureText = "—"
         var pressureTrend = "Steady"
