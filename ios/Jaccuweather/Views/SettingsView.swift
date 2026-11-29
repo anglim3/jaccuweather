@@ -349,7 +349,11 @@ struct SettingsView: View {
     private var whatsNewRow: some View {
         Button { showWhatsNew = true } label: {
             HStack(spacing: 14) {
-                SVGIconView(fileName: "starry-night", folder: "cards", pointSize: 32)
+                WhatsNewGlyph(
+                    icon: WhatsNewIconLayout.settingsIcon.icon,
+                    folder: WhatsNewIconLayout.settingsIcon.folder,
+                    size: WhatsNewIconLayout.settingsSize
+                )
                 Text("What's New")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(theme.text)

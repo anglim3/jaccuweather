@@ -13,9 +13,9 @@ enum WhatsNewCatalog {
         "0.5.0": [
             WhatsNewItem(icon: "clear-day", folder: "weather", text: "Refreshed main card with a blue gradient"),
             WhatsNewItem(icon: "sunrise", folder: "cards", text: "Search moved into the location bubble"),
-            WhatsNewItem(icon: "thermometer", folder: "cards", text: "Now details as equal-size tiles with bigger icons"),
+            WhatsNewItem(icon: "barometer", folder: "cards", text: "Now details as equal-size tiles with bigger icons"),
             WhatsNewItem(icon: "smoke", folder: "cards", text: "Air Quality tile under Pressure"),
-            WhatsNewItem(icon: "starry-night", folder: "cards", text: "Liquid Glass tab bar and toolbar on iOS 26"),
+            WhatsNewItem(icon: "clear-night", folder: "weather", text: "Liquid Glass tab bar and toolbar on iOS 26"),
             WhatsNewItem(icon: "wind", folder: "cards", text: "Share button removed")
         ]
     ]
@@ -28,6 +28,18 @@ enum WhatsNewCatalog {
 /// Decides when the What's New sheet appears and remembers the last version seen.
 struct WhatsNewStore {
     static let lastSeenKey = "whatsNewLastSeenVersion"
+
+    /// UserDefaults keys the 0.4 app already wrote after real use.
+    /// Presence of any of these means this is an upgrade, not a fresh install.
+    static let priorUseKeys = [
+        "jaccuweather.placePreference.v1",
+        "weatherFavorites",
+        "jaccuweather-theme",
+        "jaccuweather.alertNotifications.preference",
+        "jaccuweather.precipNotifications.preference",
+        "jaccuweather.freezeNotifications.preference",
+        "jaccuweather.windGustNotifications.preference"
+    ]
 
     let defaults: UserDefaults
     let currentVersion: String
@@ -46,14 +58,23 @@ struct WhatsNewStore {
         defaults.string(forKey: Self.lastSeenKey)
     }
 
-    /// Launch-only check. A fresh install records the version and stays quiet.
-    /// Only a stored version that differs from the current one presents.
+    /// True when this defaults suite already has state from a previous session.
+    var hasPriorUseData: Bool {
+        Self.priorUseKeys.contains { defaults.object(forKey: $0) != nil }
+    }
+
+    /// Launch-only check. A truly fresh install records the version and stays quiet.
+    /// A missing last-seen key still presents when prior-use data is present, so
+    /// an upgrade from a build that never stored last-seen is not skipped.
     func shouldPresentOnLaunch() -> Bool {
-        guard let seen = lastSeenVersion else {
-            recordCurrentVersion()
-            return false
+        if let seen = lastSeenVersion {
+            return seen != currentVersion
         }
-        return seen != currentVersion
+        if hasPriorUseData {
+            return true
+        }
+        recordCurrentVersion()
+        return false
     }
 
     /// Call when the sheet is dismissed, by button or swipe.
