@@ -22,6 +22,8 @@ enum LaunchArgs {
     static var weatherKitFixture: Bool { value("weatherKitFixture") == "1" }
     /// Drop `us_aqi` after fetch so the Air Quality card stays hidden.
     static var omitAqi: Bool { value("aqi") == "omit" }
+    /// Skips the ensemble request and treats it as failed, to show the core-forecast path.
+    static var ensembleFail: Bool { value("ensemble") == "fail" }
     /// Opens the first day row so a debug launch can show the tucked detail.
     static var expandsForecastDetail: Bool { value("forecastDetail") == "1" }
     #else
@@ -31,6 +33,7 @@ enum LaunchArgs {
     static var windSample: Bool { false }
     static var weatherKitFixture: Bool { false }
     static var omitAqi: Bool { false }
+    static var ensembleFail: Bool { false }
     static var expandsForecastDetail: Bool { false }
     #endif
 

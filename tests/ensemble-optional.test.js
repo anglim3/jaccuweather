@@ -1,0 +1,112 @@
+const test = require('node:test');
+const assert = require('assert/strict');
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.resolve(__dirname, '..');
+const ios = path.join(root, 'ios/Jaccuweather');
+const read = (rel) => fs.readFileSync(path.join(ios, rel), 'utf8');
+const policy = path.join(ios, 'Services/EnsembleBackoff.swift');
+const check = path.join(root, 'tests/ensemble-optional-check.swift');
+
+test('ensemble backoff and forecast selection policy', () => {
+  const binary = path.join('/tmp', 'ensemble-optional-check');
+  const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf8' }).trim();
+  execFileSync('xcrun', ['swiftc', '-sdk', sdk, '-o', binary, policy, check], { cwd: root, stdio: 'pipe' });
+  assert.match(execFileSync(binary, { encoding: 'utf8' }), /ok/);
+});
+
+test('core forecast endpoint matches the ensemble variables and units', () => {
+  const src = read('Services/APIEndpoints.swift');
+  assert.match(src, /forecastHost = "https:\/\/api\.open-meteo\.com\/v1\/forecast"/);
+  const fn = src.slice(src.indexOf('static func forecast('), src.indexOf('static func geocoding'));
+  for (const piece of ['"current", value: currentVars', 'value: hourlyVars', 'value: dailyVars',
+    'value: "14"', 'value: "2"', '"fahrenheit"', '"mph"', '"inch"', '"auto"']) {
+    assert.ok(fn.includes(piece), piece);
+  }
+  for (const v of ['temperature_2m', 'relative_humidity_2m', 'weather_code', 'wind_speed_10m', 'wind_gusts_10m',
+    'precipitation', 'surface_pressure', 'cloud_cover', 'is_day', 'apparent_temperature', 'dew_point_2m', 'uv_index']) {
+    assert.ok(src.slice(src.indexOf('currentVars'), src.indexOf('static func forecast(')).includes(`"${v}"`), v);
+  }
+});
+
+test('WeatherService normalizes the core forecast', () => {
+  const src = read('Services/WeatherService.swift');
+  assert.match(src, /func forecast\(latitude: Double, longitude: Double\) async throws -> WeatherBundle/);
+  assert.match(src, /APIEndpoints\.forecast\(/);
+  assert.match(src, /normalizeEnsemble/);
+  assert.match(src, /func ensemble\(/);
+});
+
+test('ForecastWork treats forecast as required and ensemble as optional', () => {
+  const src = read('ViewModels/WeatherViewModel.swift');
+  const work = src.slice(src.indexOf('private enum ForecastWork'), src.indexOf('struct DerivedForecast'));
+  assert.match(work, /async let coreResult = Self\.coreForecast/);
+  assert.match(work, /async let ensembleResult = Self\.optionalEnsemble/);
+  assert.match(work, /try ForecastSelection\.choose\(core: await coreResult, ensemble: await ensembleResult\)/);
+  assert.match(work, /EnsembleBackoff\(\)/);
+  assert.match(work, /shouldSkip\(\)/);
+  assert.match(work, /LaunchArgs\.ensembleFail/);
+  // The optional ensemble helper never throws.
+  assert.match(work, /optionalEnsemble\(latitude: Double, longitude: Double\) async -> Result<WeatherBundle, Error>/);
+  // WeatherKit overlay still applies to the chosen bundle.
+  assert.match(work, /aligned\.current\.raw/);
+});
+
+test('refresh sets errorMessage only from the core forecast failure path', () => {
+  const src = read('ViewModels/WeatherViewModel.swift');
+  const refresh = src.slice(src.indexOf('func refresh() async'), src.indexOf('func select(_ place'));
+  assert.equal(refresh.match(/errorMessage = error\.localizedDescription/g).length, 1);
+  assert.match(refresh, /ensembleAvailable = ensembleStatus == \.available/);
+  assert.ok(!/ensemble[^\n]*errorMessage/i.test(refresh.replace(/\/\/[^\n]*/g, '')));
+  assert.ok(!src.includes('Fetching ensemble forecast'));
+  assert.ok(src.includes('"Fetching forecast…"'));
+});
+
+test('HTTPClient does not retry ensemble 429s and records a backoff', () => {
+  const src = read('Services/HTTPClient.swift');
+  assert.match(src, /statusCode == 429, url\.host == EnsembleBackoff\.hostName/);
+  assert.match(src, /recordRateLimit\(/);
+  // Existing retry path stays for other hosts.
+  assert.match(src, /statusCode == 429 && attempt < maxRetries/);
+});
+
+test('-ensemble fail launch flag is DEBUG only', () => {
+  const src = read('JaccuweatherApp.swift');
+  const debug = src.slice(src.indexOf('#if DEBUG'), src.indexOf('#else'));
+  const release = src.slice(src.indexOf('#else'), src.indexOf('#endif'));
+  assert.match(debug, /static var ensembleFail: Bool \{ value\("ensemble"\) == "fail" \}/);
+  assert.match(release, /static var ensembleFail: Bool \{ false \}/);
+});
+
+test('OpenMeteoCreditLine hides the averaging sentence when ensemble is unavailable', () => {
+  const src = read('Theme.swift');
+  const view = src.slice(src.indexOf('struct OpenMeteoCreditLine'), src.indexOf('struct TabScreenScroll'));
+  assert.match(view, /if model\.ensembleAvailable \{\s*Text\("Ensemble values are averaged for display\."\)/);
+  assert.match(view, /else \{\s*Text\("Ensemble forecast is temporarily unavailable\."\)/);
+  assert.match(read('Views/SettingsView.swift'), /The ensemble is used when it is available/);
+});
+
+test('EnsembleBackoff.swift is in the iPhone app target only', () => {
+  const pbx = fs.readFileSync(path.join(root, 'ios/Jaccuweather.xcodeproj/project.pbxproj'), 'utf8');
+  assert.equal(pbx.split('\n').filter((l) => l.includes('EnsembleBackoff.swift')).length, 4);
+  assert.equal(pbx.match(/EnsembleBackoff\.swift in Sources/g).length, 2);
+});
+
+test('project settings are unchanged', () => {
+  const pbx = fs.readFileSync(path.join(root, 'ios/Jaccuweather.xcodeproj/project.pbxproj'), 'utf8');
+  const teams = pbx.match(/DEVELOPMENT_TEAM = [^;]*;/g);
+  assert.ok(teams.length > 0);
+  assert.ok(teams.every((t) => t === 'DEVELOPMENT_TEAM = "";'));
+  assert.ok(pbx.match(/MARKETING_VERSION = [^;]*;/g).every((t) => t === 'MARKETING_VERSION = 0.5.1;'));
+  assert.ok(pbx.match(/CURRENT_PROJECT_VERSION = [^;]*;/g).every((t) => t === 'CURRENT_PROJECT_VERSION = 5;'));
+});
+
+test('new code has no SF Symbols', () => {
+  const files = ['Services/EnsembleBackoff.swift', 'Services/WeatherService.swift'];
+  for (const f of files) assert.ok(!/systemName|symbolName|SF Symbol/.test(read(f)), f);
+  const diff = execFileSync('git', ['diff', 'HEAD', '-U0', '--', 'ios'], { cwd: root, encoding: 'utf8' })
+    .split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).join('\n');
+  assert.ok(!/systemName|symbolName/.test(diff));
+});

@@ -3,6 +3,7 @@ import Foundation
 /// URL builders that replace Worker `/api/*` proxies. Native code calls upstreams directly.
 enum APIEndpoints {
     static let ensembleHost = "https://ensemble-api.open-meteo.com/v1/ensemble"
+    static let forecastHost = "https://api.open-meteo.com/v1/forecast"
     static let geocodingHost = "https://geocoding-api.open-meteo.com/v1/search"
     static let reverseHost = "https://api.bigdatacloud.net/data/reverse-geocode-client"
     static let airQualityHost = "https://air-quality-api.open-meteo.com/v1/air-quality"
@@ -40,6 +41,31 @@ enum APIEndpoints {
             URLQueryItem(name: "latitude", value: String(latitude)),
             URLQueryItem(name: "longitude", value: String(longitude)),
             URLQueryItem(name: "models", value: "icon_seamless,gfs_seamless,ecmwf_ifs025"),
+            URLQueryItem(name: "hourly", value: hourlyVars),
+            URLQueryItem(name: "daily", value: dailyVars),
+            URLQueryItem(name: "forecast_days", value: "14"),
+            URLQueryItem(name: "past_days", value: "2"),
+            URLQueryItem(name: "temperature_unit", value: "fahrenheit"),
+            URLQueryItem(name: "windspeed_unit", value: "mph"),
+            URLQueryItem(name: "precipitation_unit", value: "inch"),
+            URLQueryItem(name: "timezone", value: "auto")
+        ]
+        return c.url!
+    }
+
+    static let currentVars = [
+        "temperature_2m", "relative_humidity_2m", "weather_code", "wind_speed_10m",
+        "wind_direction_10m", "wind_gusts_10m", "precipitation", "surface_pressure",
+        "cloud_cover", "is_day", "apparent_temperature", "dew_point_2m", "uv_index"
+    ].joined(separator: ",")
+
+    /// Core single-model forecast. Same hourly and daily variables, units, and range as the ensemble request.
+    static func forecast(latitude: Double, longitude: Double) -> URL {
+        var c = URLComponents(string: forecastHost)!
+        c.queryItems = [
+            URLQueryItem(name: "latitude", value: String(latitude)),
+            URLQueryItem(name: "longitude", value: String(longitude)),
+            URLQueryItem(name: "current", value: currentVars),
             URLQueryItem(name: "hourly", value: hourlyVars),
             URLQueryItem(name: "daily", value: dailyVars),
             URLQueryItem(name: "forecast_days", value: "14"),

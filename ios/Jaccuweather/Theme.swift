@@ -647,6 +647,7 @@ struct StatLabel: View {
 /// Open-Meteo CC BY 4.0 credit shown under forecast data.
 struct OpenMeteoCreditLine: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(WeatherViewModel.self) private var model
 
     private var theme: JWPalette { JWPalette.forScheme(colorScheme) }
 
@@ -662,10 +663,18 @@ struct OpenMeteoCreditLine: View {
                     .font(.caption.weight(.semibold))
                     .underline()
             }
-            Text("Ensemble values are averaged for display.")
-                .font(.caption2)
-                .foregroundStyle(theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            if model.ensembleAvailable {
+                Text("Ensemble values are averaged for display.")
+                    .font(.caption2)
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Ensemble forecast is temporarily unavailable.")
+                    .font(.caption2)
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ensemble-unavailable-note")
+            }
         }
         .tint(theme.accent)
         .accessibilityElement(children: .contain)
