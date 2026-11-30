@@ -12,7 +12,7 @@ struct WatchConditionsComplication: Widget {
             WatchComplicationView(entry: entry)
         }
         .configurationDisplayName("Conditions")
-        .description("Temperature and condition for the Watch's place, with UV and wind on the rectangular face and precipitation chance on circular and corner.")
+        .description("Temperature and condition for the Watch's place, with UV and wind on the rectangular face and precipitation chance on circular and corner. The line above the clock includes the chance of precipitation, with shorter fallbacks when it does not fit.")
         .supportedFamilies([
             .accessoryCircular,
             .accessoryRectangular,
@@ -179,18 +179,19 @@ struct WatchComplicationView: View {
         .accessibilityLabel(spoken)
     }
 
-    /// One line above the clock: symbol, temperature, then the condition.
-    /// The longer form adds the chance. Faces that clip it keep the shorter lines.
+    /// One line above the clock. The longer lines add the chance of precipitation
+    /// when it is useful. Tight faces keep the temperature.
     private var inline: some View {
         ViewThatFits(in: .horizontal) {
-            Label(inlineWithPrecip, systemImage: symbol)
-            Label(inlineLine, systemImage: symbol)
+            Label(inlinePrimary, systemImage: symbol)
+            Label(inlineCompact, systemImage: symbol)
             Label(degreesText, systemImage: symbol)
             Text(degreesText)
         }
         .lineLimit(1)
         .widgetAccentable()
-        .accessibilityLabel(spokenWithPrecip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(inlineSpoken)
     }
 
     /// Corner disk is the temperature. The curved label is the condition,
@@ -257,16 +258,6 @@ struct WatchComplicationView: View {
         )
     }
 
-    private var inlineWithPrecip: String {
-        WatchComplicationCopy.inlineWithPrecip(
-            temperatureF: entry.snapshot.temperatureF,
-            conditionText: entry.snapshot.conditionText,
-            feelsLikeF: entry.snapshot.feelsLikeF,
-            precipChance: entry.snapshot.precipChance,
-            weatherCode: entry.snapshot.weatherCode
-        )
-    }
-
     /// Temperature and condition, plus the chance when this slot shows it.
     /// The rectangular slot keeps `spoken`, so its line stays the condition.
     private var spokenWithPrecip: String {
@@ -277,11 +268,32 @@ struct WatchComplicationView: View {
         return "\(spoken), \(extra)"
     }
 
-    private var inlineLine: String {
-        WatchComplicationCopy.inlineLine(
+    private var inlinePrimary: String {
+        WatchComplicationCopy.inlinePrimary(
             temperatureF: entry.snapshot.temperatureF,
             conditionText: entry.snapshot.conditionText,
-            feelsLikeF: entry.snapshot.feelsLikeF
+            feelsLikeF: entry.snapshot.feelsLikeF,
+            precipChance: entry.snapshot.precipChance,
+            weatherCode: entry.snapshot.weatherCode
+        )
+    }
+
+    private var inlineCompact: String {
+        WatchComplicationCopy.inlineCompact(
+            temperatureF: entry.snapshot.temperatureF,
+            precipChance: entry.snapshot.precipChance,
+            weatherCode: entry.snapshot.weatherCode
+        )
+    }
+
+    private var inlineSpoken: String {
+        WatchComplicationCopy.inlineSpoken(
+            place: entry.snapshot.locationName,
+            temperatureF: entry.snapshot.temperatureF,
+            conditionText: entry.snapshot.conditionText,
+            feelsLikeF: entry.snapshot.feelsLikeF,
+            precipChance: entry.snapshot.precipChance,
+            weatherCode: entry.snapshot.weatherCode
         )
     }
 
