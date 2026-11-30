@@ -208,6 +208,8 @@ final class WeatherViewModel {
     var hasResolvedPlace = false
     var errorMessage: String?
     var statusNote: String?
+    /// False when the optional ensemble did not load and the core forecast is showing.
+    var ensembleAvailable = false
     var searchQuery = ""
     var searchResults: [GeoResult] = []
     var searchError: String?
@@ -291,11 +293,11 @@ final class WeatherViewModel {
     var blockingMessage: String? {
         if hidingStalePlace {
             if let errorMessage, !isLoading { return errorMessage }
-            return "Fetching ensemble forecast…"
+            return "Fetching forecast…"
         }
         guard weather == nil, !showsPlacePrompt else { return nil }
         if isLocating { return "Finding your location…" }
-        if isLoading { return "Fetching ensemble forecast…" }
+        if isLoading { return "Fetching forecast…" }
         return nil
     }
 
@@ -673,8 +675,9 @@ final class WeatherViewModel {
         }
 
         do {
-            let (bundle, derived, source) = try await weatherTask.value
+            let (bundle, derived, source, ensembleStatus) = try await weatherTask.value
             guard serial == refreshSerial else { return }
+            ensembleAvailable = ensembleStatus == .available
             apply(derived, bundle: bundle, source: source)
             publishSnow(from: derived.daily, latitude: lat, longitude: lon, serial: serial)
             if followsDeviceLocation && !sessionPinsLocation {
@@ -738,6 +741,7 @@ final class WeatherViewModel {
                 statusNote = pollen == nil ? "Pollen request failed. Blank keys still use Open-Meteo when that call succeeds." : nil
             }
         } catch {
+            // Only the required core forecast throws out of ForecastWork.load.
             guard serial == refreshSerial else { return }
             pollenPending = false
             errorMessage = error.localizedDescription
@@ -1217,15 +1221,21 @@ enum CurrentSource {
 }
 
 private enum ForecastWork {
-    static func load(latitude: Double, longitude: Double) async throws -> (WeatherBundle, DerivedForecast, CurrentSource) {
+    /// Prefers the ensemble when it loads. Falls back to the core forecast when the
+    /// ensemble fails. Throws only when both requests fail.
+    static func load(latitude: Double, longitude: Double) async throws -> (WeatherBundle, DerivedForecast, CurrentSource, EnsembleStatus) {
         async let appleWeather = Self.appleWeather(latitude: latitude, longitude: longitude)
-        let bundle = try await WeatherService().ensemble(latitude: latitude, longitude: longitude)
-        let aligned = bundle.alignedToLocationHour()
+        async let coreResult = Self.coreForecast(latitude: latitude, longitude: longitude)
+        async let ensembleResult = Self.optionalEnsemble(latitude: latitude, longitude: longitude)
+        let selection = try ForecastSelection.choose(core: await coreResult, ensemble: await ensembleResult)
+        let aligned = selection.bundle.alignedToLocationHour()
+        let status = selection.status
         guard let kit = await appleWeather else {
             let derived = DerivedForecast.build(aligned, latitude: latitude, longitude: longitude)
-            return (aligned, derived, .openMeteo)
+            return (aligned, derived, .openMeteo, status)
         }
         // Any WeatherKit failure returned nil above and kept the Open-Meteo values.
+        // The overlay applies to whichever bundle was chosen.
         var payload = aligned.root.raw
         payload["current"] = WeatherKitMapping.overlay(current: aligned.current.raw, with: kit.current)
         let merged = WeatherBundle(root: JSONMap(payload))
@@ -1239,7 +1249,32 @@ private enum ForecastWork {
         if let label = WeatherKitMapping.pressureTrendLabel(kit.current.pressureTrend) {
             derived.pressureTrend = label
         }
-        return (merged, derived, .appleWeather)
+        return (merged, derived, .appleWeather, status)
+    }
+
+    private static func coreForecast(latitude: Double, longitude: Double) async -> Result<WeatherBundle, Error> {
+        do {
+            return .success(try await WeatherService().forecast(latitude: latitude, longitude: longitude))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func optionalEnsemble(latitude: Double, longitude: Double) async -> Result<WeatherBundle, Error> {
+        #if DEBUG
+        if LaunchArgs.ensembleFail { return .failure(EnsembleSkipReason.debugFailure) }
+        #endif
+        let backoff = EnsembleBackoff()
+        if backoff.shouldSkip() { return .failure(EnsembleSkipReason.backoff) }
+        do {
+            let bundle = try await WeatherService().ensemble(latitude: latitude, longitude: longitude)
+            backoff.clear()
+            return .success(bundle)
+        } catch {
+            // A 429 already stored its own deadline in HTTPClient. Other failures get a short one.
+            if !(error is CancellationError) { backoff.recordFailure() }
+            return .failure(error)
+        }
     }
 
     private static func appleWeather(latitude: Double, longitude: Double) async -> WeatherKitResult? {

@@ -43,6 +43,7 @@ enum HTTPClient {
     private static func cacheTTL(for url: URL) -> TimeInterval? {
         let host = url.host ?? ""
         if host.contains("ensemble-api.open-meteo.com") { return 600 }
+        if host == "api.open-meteo.com" { return 600 }
         if host.contains("geocoding-api.open-meteo.com") { return 3600 }
         return nil
     }
@@ -69,6 +70,16 @@ enum HTTPClient {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    if http.statusCode == 429, url.host == EnsembleBackoff.hostName {
+                        // A daily cap does not clear in seconds. Store the deadline and do not retry.
+                        let body = String(data: data.prefix(180), encoding: .utf8)?
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        EnsembleBackoff().recordRateLimit(
+                            body: body,
+                            retryAfter: http.value(forHTTPHeaderField: "Retry-After")
+                        )
+                        throw HTTPClientError.badStatus(429, body)
+                    }
                     if http.statusCode == 429 && attempt < maxRetries {
                         let retryAfter = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
                         let wait = retryAfter ?? pow(2.0, Double(attempt))

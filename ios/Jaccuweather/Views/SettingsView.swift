@@ -374,7 +374,7 @@ struct SettingsView: View {
 
     private var dataSourcesCard: some View {
         WeatherCard(title: "Data sources", titleStyle: .section) {
-            Text("Current conditions and next-hour precipitation come from Apple Weather when it is available. Forecasts, the ensemble, air quality, and the pollen fallback come from Open-Meteo. Ensemble values are averaged for display.")
+            Text("Current conditions and next-hour precipitation come from Apple Weather when it is available. Forecasts, air quality, and the pollen fallback come from Open-Meteo. The ensemble is used when it is available, and its values are averaged for display.")
                 .font(.footnote)
                 .foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)

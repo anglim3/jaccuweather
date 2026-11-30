@@ -32,6 +32,7 @@
 		481F3804F9E2AE4AA880367B /* NOAARadarOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49948D4EB02E14FDEAB6B48E /* NOAARadarOverlay.swift */; };
 		0526AB5A85B6215554516A3B /* NWSSnowService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3802906A37E724FC79B9578B /* NWSSnowService.swift */; };
 		E8FE8CBF284852501BFBE75B /* PollenService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97846ABD5BF53CFC8DECDF4D /* PollenService.swift */; };
+		EB10A0C1D2E3F4A5B6C7DAF0 /* EnsembleBackoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB10A0C1D2E3F4A5B6C7D8E9 /* EnsembleBackoff.swift */; };
 		408473CA7BB43A05BD424A9B /* PrecipNotificationCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F1D829EF737BD0A5DB5BA4D /* PrecipNotificationCopy.swift */; };
 		F7578858B0855FC838029A32 /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1400281AE13B5127D8D53646 /* Secrets.swift */; };
 		9D3305E4D6BDCD81CC03B3B4 /* TideService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B84D783BC13F0FD22FC6C88 /* TideService.swift */; };
@@ -265,6 +266,7 @@
 		49948D4EB02E14FDEAB6B48E /* NOAARadarOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NOAARadarOverlay.swift; sourceTree = "<group>"; };
 		3802906A37E724FC79B9578B /* NWSSnowService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NWSSnowService.swift; sourceTree = "<group>"; };
 		97846ABD5BF53CFC8DECDF4D /* PollenService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PollenService.swift; sourceTree = "<group>"; };
+		EB10A0C1D2E3F4A5B6C7D8E9 /* EnsembleBackoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnsembleBackoff.swift; sourceTree = "<group>"; };
 		1F1D829EF737BD0A5DB5BA4D /* PrecipNotificationCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrecipNotificationCopy.swift; sourceTree = "<group>"; };
 		1400281AE13B5127D8D53646 /* Secrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Secrets.swift; sourceTree = "<group>"; };
 		9B84D783BC13F0FD22FC6C88 /* TideService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TideService.swift; sourceTree = "<group>"; };
@@ -533,6 +535,7 @@
 				49948D4EB02E14FDEAB6B48E /* NOAARadarOverlay.swift */,
 				3802906A37E724FC79B9578B /* NWSSnowService.swift */,
 				97846ABD5BF53CFC8DECDF4D /* PollenService.swift */,
+				EB10A0C1D2E3F4A5B6C7D8E9 /* EnsembleBackoff.swift */,
 				1F1D829EF737BD0A5DB5BA4D /* PrecipNotificationCopy.swift */,
 				1400281AE13B5127D8D53646 /* Secrets.swift */,
 				9B84D783BC13F0FD22FC6C88 /* TideService.swift */,
@@ -766,6 +769,7 @@
 				481F3804F9E2AE4AA880367B /* NOAARadarOverlay.swift in Sources */,
 				0526AB5A85B6215554516A3B /* NWSSnowService.swift in Sources */,
 				E8FE8CBF284852501BFBE75B /* PollenService.swift in Sources */,
+				EB10A0C1D2E3F4A5B6C7DAF0 /* EnsembleBackoff.swift in Sources */,
 				408473CA7BB43A05BD424A9B /* PrecipNotificationCopy.swift in Sources */,
 				F7578858B0855FC838029A32 /* Secrets.swift in Sources */,
 				9D3305E4D6BDCD81CC03B3B4 /* TideService.swift in Sources */,
