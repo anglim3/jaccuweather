@@ -106,8 +106,9 @@ struct WatchGlanceView: View {
             .padding(.bottom, metrics.bottomPadding)
             .padding(.top, WatchTextScale.needsRoom(dynamicTypeSize) ? 10 : 0)
         if WatchTextScale.needsRoom(dynamicTypeSize) {
+            // Extra tail so the last row clears the rounded bottom corners.
             ScrollView(.vertical, showsIndicators: false) {
-                stack
+                stack.padding(.bottom, 24)
             }
         } else {
             stack
@@ -182,7 +183,18 @@ struct WatchGlanceView: View {
                 WatchHourDetailView(hour: hour)
             case .alert:
                 if let alert = model.alert {
-                    WatchAlertDetailSheet(alert: alert)
+                    NavigationStack {
+                        WatchAlertDetailSheet(alert: alert)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("Close") { detail = nil }
+                                        .accessibilityIdentifier("watch-alert-close")
+                                        .accessibilityLabel("Close")
+                                }
+                            }
+                            .toolbarBackground(.hidden, for: .navigationBar)
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
                 }
             }
         }
@@ -319,7 +331,6 @@ struct WatchGlanceView: View {
                 placesButton(metrics)
                 placeName(metrics)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             if metrics.foldsMetric, let aqi = aqiChip {
                 WatchAQIChip(chip: aqi, compact: true)
@@ -334,8 +345,9 @@ struct WatchGlanceView: View {
         Text(model.placeName)
             .font(WidgetHorizon.placeFont(size: metrics.placeSize))
             .foregroundStyle(WidgetHorizon.muted)
-            .lineLimit(WatchTextScale.needsRoom(dynamicTypeSize) ? 2 : 1)
-            .minimumScaleFactor(WatchTextScale.needsRoom(dynamicTypeSize) ? 0.7 : 0.6)
+            .lineLimit(1)
+            .minimumScaleFactor(WatchTextScale.needsRoom(dynamicTypeSize) ? 0.5 : 0.6)
+            .allowsTightening(true)
             .frame(
                 maxWidth: .infinity,
                 alignment: WatchTextScale.needsRoom(dynamicTypeSize) ? .leading : .center
@@ -439,28 +451,65 @@ struct WatchAQIChip: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var tint: Color { WatchAQITint.color(for: chip.colorToken) }
-    private var fontSize: CGFloat { (compact ? 9 : 11) * WatchTextScale.factor(dynamicTypeSize) }
+    /// The chip stays secondary, so its growth is capped at accessibility sizes.
+    private var fontSize: CGFloat { (compact ? 9 : 11) * min(WatchTextScale.factor(dynamicTypeSize), 1.3) }
+    private var dotSize: CGFloat { compact ? 5 : 6 }
+
+    private var dot: some View {
+        Circle()
+            .fill(tint)
+            .frame(width: dotSize, height: dotSize)
+            .accessibilityHidden(true)
+    }
+
+    private var oneLine: some View {
+        HStack(spacing: 3) {
+            dot
+            Text("\(chip.text) \(chip.shortWord)")
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+    }
+
+    private var twoLines: some View {
+        HStack(spacing: 3) {
+            dot
+            VStack(alignment: .leading, spacing: 0) {
+                Text(chip.text).lineLimit(1).minimumScaleFactor(0.6)
+                Text(chip.shortWord).lineLimit(1).minimumScaleFactor(0.6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if WatchTextScale.needsRoom(dynamicTypeSize) {
+            ViewThatFits(in: .horizontal) {
+                oneLine
+                twoLines
+            }
+        } else {
+            HStack(spacing: 3) {
+                dot
+                Text(chip.text)
+                Text(chip.shortWord)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+        }
+    }
 
     var body: some View {
-        HStack(spacing: 3) {
-            Circle()
-                .fill(tint)
-                .frame(width: compact ? 5 : 6, height: compact ? 5 : 6)
-                .accessibilityHidden(true)
-            Text(chip.text)
-            Text(chip.shortWord)
-        }
+        content
         .font(.system(size: fontSize, weight: .semibold))
         .foregroundStyle(tint)
-        .lineLimit(WatchTextScale.needsRoom(dynamicTypeSize) ? 2 : 1)
-        .minimumScaleFactor(0.6)
         .padding(.horizontal, compact ? 4 : 6)
         .padding(.vertical, compact ? 1 : 2)
         .background {
-            Capsule(style: .continuous)
+            RoundedRectangle(cornerRadius: WatchTextScale.needsRoom(dynamicTypeSize) ? 12 : 100, style: .continuous)
                 .fill(WidgetHorizon.glassStrong)
                 .overlay {
-                    Capsule(style: .continuous)
+                    RoundedRectangle(cornerRadius: WatchTextScale.needsRoom(dynamicTypeSize) ? 12 : 100, style: .continuous)
                         .strokeBorder(tint.opacity(0.55), lineWidth: 1)
                 }
         }
@@ -533,6 +582,8 @@ struct WatchSunRow: View {
             if WatchTextScale.needsRoom(dynamicTypeSize), !chips.isEmpty {
                 VStack(spacing: 1) {
                     clocks
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                     WatchAtmosphereChipRow(chips: chips)
                 }
             } else {
@@ -541,8 +592,8 @@ struct WatchSunRow: View {
         }
         .font(.system(size: size, weight: .semibold))
         .monospacedDigit()
-        .lineLimit(WatchTextScale.needsRoom(dynamicTypeSize) ? 2 : 1)
-        .minimumScaleFactor(WatchTextScale.needsRoom(dynamicTypeSize) ? 0.65 : 0.45)
+        .lineLimit(1)
+        .minimumScaleFactor(WatchTextScale.needsRoom(dynamicTypeSize) ? 0.5 : 0.45)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("watch-sun")
@@ -881,7 +932,6 @@ enum WatchAlertTint {
 /// Short alert sheet. Close returns to the glance. No extra glance chrome.
 struct WatchAlertDetailSheet: View {
     var alert: WatchAlertSummary
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var lines: WatchAlertDetailLines { alert.detailLines }
@@ -893,20 +943,6 @@ struct WatchAlertDetailSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: compact ? 5 : 7) {
-                Button(action: { dismiss() }) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.backward")
-                            .font(.system(size: size(compact ? 11 : 12), weight: .bold))
-                            .accessibilityHidden(true)
-                        Text("Close")
-                            .font(.system(size: size(compact ? 12 : 13), weight: .semibold))
-                    }
-                    .foregroundStyle(WidgetHorizon.accent)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("watch-alert-close")
-                .accessibilityLabel("Close")
-
                 Text(lines.severity)
                     .font(.system(size: size(compact ? 11 : 12), weight: .bold))
                     .foregroundStyle(WatchAlertTint.color(for: lines.severity))
@@ -969,7 +1005,7 @@ struct WatchAlertDetailSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, compact ? 2 : 4)
-            .padding(.bottom, 8)
+            .padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { WidgetHorizonBackground().ignoresSafeArea() }
@@ -982,14 +1018,10 @@ struct WatchAlertDetailSheet: View {
 enum WatchTextScale {
     static func factor(_ size: DynamicTypeSize) -> CGFloat {
         switch size {
-        case .xSmall, .small, .medium, .large:
+        // Standard sizes stay at 1 so the glance layout does not move. Only
+        // accessibility sizes grow, and those already scroll.
+        case .xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge:
             return 1
-        case .xLarge:
-            return 1.12
-        case .xxLarge:
-            return 1.24
-        case .xxxLarge:
-            return 1.36
         case .accessibility1:
             return 1.48
         case .accessibility2:
