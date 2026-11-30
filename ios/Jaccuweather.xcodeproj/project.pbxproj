@@ -134,6 +134,10 @@
 		5CC146110171C938E5E2CEE5 /* WatchFeelsLike.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66648AD209C91DB162C53187 /* WatchFeelsLike.swift */; };
 		29445906BAE396F2BB7641F9 /* WatchDewPoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62705C75262C02245B9D8FEC /* WatchDewPoint.swift */; };
 		A7C31E90B4D25F6180E4A003 /* WatchAQI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C31E90B4D25F6180E4A001 /* WatchAQI.swift */; };
+		B7C9831DB34D68E26329790F /* WatchFreshness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE5148DAC50A3DD4403C0A8 /* WatchFreshness.swift */; };
+		6301A816B412741812E1EADA /* WatchFreshness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE5148DAC50A3DD4403C0A8 /* WatchFreshness.swift */; };
+		15C19219CFC8EE090FA8E8FD /* WatchFreshness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE5148DAC50A3DD4403C0A8 /* WatchFreshness.swift */; };
+		6C9EA087388B863676C2FDDC /* WatchFreshness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE5148DAC50A3DD4403C0A8 /* WatchFreshness.swift */; };
 		F09DB38C45BD12EC0C4C10BE /* WidgetHorizon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54E0BBB289CE66AF4B5FFD0C /* WidgetHorizon.swift */; };
 		396ECC2A8C8201642CF9481A /* WidgetRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55EF3E369E749B76472A8AAC /* WidgetRefresh.swift */; };
 		CE384A472CA2A63A67229074 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28B01C556BF8BAF9FCD4AD00 /* Assets.xcassets */; };
@@ -301,6 +305,7 @@
 		6B6C4F9AEE4740950175A7E1 /* WatchContextSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchContextSync.swift; sourceTree = "<group>"; };
 		62705C75262C02245B9D8FEC /* WatchDewPoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDewPoint.swift; sourceTree = "<group>"; };
 		A7C31E90B4D25F6180E4A001 /* WatchAQI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAQI.swift; sourceTree = "<group>"; };
+		5FE5148DAC50A3DD4403C0A8 /* WatchFreshness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFreshness.swift; sourceTree = "<group>"; };
 		9EF4D29527EA04952F3DA084 /* WatchFavoritesPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFavoritesPayload.swift; sourceTree = "<group>"; };
 		66648AD209C91DB162C53187 /* WatchFeelsLike.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchFeelsLike.swift; sourceTree = "<group>"; };
 		D86418B080BE5EF579DFA1D0 /* WatchMirror.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchMirror.swift; sourceTree = "<group>"; };
@@ -446,6 +451,7 @@
 				A7C31E90B4D25F6180E4A001 /* WatchAQI.swift */,
 				9EF4D29527EA04952F3DA084 /* WatchFavoritesPayload.swift */,
 				66648AD209C91DB162C53187 /* WatchFeelsLike.swift */,
+				5FE5148DAC50A3DD4403C0A8 /* WatchFreshness.swift */,
 				D86418B080BE5EF579DFA1D0 /* WatchMirror.swift */,
 				80C40546336AC0EBDA4987D0 /* WidgetSnapshot.swift */,
 				39C4782FC4A30606584FC1D8 /* WidgetTimelinePlan.swift */,
@@ -802,6 +808,7 @@
 				F6DF8DE6F0740036E5C49A9A /* WatchFavoritesPayload.swift in Sources */,
 				BEC3385B3E7CA8F39D6E28B2 /* WatchFeelsLike.swift in Sources */,
 				0CDDD9FA787F9B967DA896DF /* WatchMirror.swift in Sources */,
+				B7C9831DB34D68E26329790F /* WatchFreshness.swift in Sources */,
 				9A0BDCD75A45B4A3E9E7B1C6 /* WidgetSnapshot.swift in Sources */,
 				2D6C7C1D977250AFE2C627F0 /* WidgetTimelinePlan.swift in Sources */,
 				43988502903049B58ADC48C3 /* AppleWeatherAttributionView.swift in Sources */,
@@ -829,6 +836,7 @@
 				813535D72134E86F851BC1DE /* WatchFavoritesPayload.swift in Sources */,
 				71EC332AD781FF26E6872DC6 /* WatchFeelsLike.swift in Sources */,
 				B1D8D8E50B2F952C948842BA /* WatchMirror.swift in Sources */,
+				6301A816B412741812E1EADA /* WatchFreshness.swift in Sources */,
 				79350FEBEC637061A4916F18 /* WidgetSnapshot.swift in Sources */,
 				E3AE4CB7D6AAF60110BFC9DB /* WidgetTimelinePlan.swift in Sources */,
 				5B6F4110114C8B10D7BDA269 /* PrecipTimingCopy.swift in Sources */,
@@ -866,6 +874,7 @@
 				2CB7BF7AD084C58E97D9678A /* WatchFeelsLike.swift in Sources */,
 				10D63C281FD0DB8C00FC8E6E /* WatchDewPoint.swift in Sources */,
 				A7C31E90B4D25F6180E4A002 /* WatchAQI.swift in Sources */,
+				15C19219CFC8EE090FA8E8FD /* WatchFreshness.swift in Sources */,
 				790DBA3F1CE249AC8491CB81 /* WidgetHorizon.swift in Sources */,
 				0BB88F716CF9F9257F2B25D1 /* WidgetRefresh.swift in Sources */,
 			);
@@ -893,6 +902,7 @@
 				5CC146110171C938E5E2CEE5 /* WatchFeelsLike.swift in Sources */,
 				29445906BAE396F2BB7641F9 /* WatchDewPoint.swift in Sources */,
 				A7C31E90B4D25F6180E4A003 /* WatchAQI.swift in Sources */,
+				6C9EA087388B863676C2FDDC /* WatchFreshness.swift in Sources */,
 				F09DB38C45BD12EC0C4C10BE /* WidgetHorizon.swift in Sources */,
 				396ECC2A8C8201642CF9481A /* WidgetRefresh.swift in Sources */,
 			);
