@@ -75,4 +75,21 @@ func run() {
     check(ForecastDisplay.windDetail(speed: 13, gust: 0) == "13 mph", "a zero gust stays off the wind line")
     check(ForecastDisplay.windDetail(speed: 13, gust: 18) == "13 mph · gust 18", "a real gust stays reachable")
     check(ForecastDisplay.temperaturePair(59, 47) == "59° / 47°", "feels-like pair")
+
+    check(ForecastDisplay.axisValue(72) == "72", "axis integers stay whole")
+    check(ForecastDisplay.axisValue(30.16) == "30.2", "axis values above 1 use one decimal")
+    check(ForecastDisplay.axisValue(0.07) == "0.07", "small axis values keep two decimals")
+    check(ForecastDisplay.axisValue(nil) == "", "a missing axis tick is blank")
+
+    check(ForecastScrub.nearestIndex(x: 0, plotMinX: 0, plotWidth: 100, count: 5) == 0, "scrub at the leading edge")
+    check(ForecastScrub.nearestIndex(x: 100, plotMinX: 10, plotWidth: 100, count: 5) == 4, "scrub at the trailing edge")
+    check(ForecastScrub.nearestIndex(x: 60, plotMinX: 10, plotWidth: 100, count: 5) == 2, "scrub in the middle")
+    check(ForecastScrub.nearestIndex(x: -20, plotMinX: 0, plotWidth: 80, count: 4) == 0, "scrub clamps before the plot")
+
+    check(ForecastStripSync.sideInset(viewport: 320, chip: 80) == 120, "inset centers the first chip")
+    check(ForecastStripSync.sideInset(viewport: 60, chip: 80) == 0, "a chip wider than the strip has no inset")
+    let hours = [utcDate(hour: 1, minute: 0), utcDate(hour: 2, minute: 0), utcDate(hour: 5, minute: 0)]
+    check(ForecastStripSync.nearestIndex(to: utcDate(hour: 3, minute: 0), dates: hours) == 1, "strip picks the nearest hour")
+    check(ForecastStripSync.nearestIndex(to: utcDate(hour: 9, minute: 0), dates: hours) == 2, "strip picks the last hour when it is nearest")
+    check(ForecastStripSync.nearestIndex(to: utcDate(hour: 1, minute: 0), dates: []) == nil, "an empty strip has no index")
 }

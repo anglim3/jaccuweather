@@ -687,6 +687,9 @@ struct OpenMeteoCreditLine: View {
 struct TabScreenScroll<Content: View>: View {
     @Environment(WeatherViewModel.self) private var model
     var scrollTo: String? = nil
+    /// Extra space after the last row. Forecast passes a short value; other
+    /// tabs keep the original clearance above the floating tab bar.
+    var bottomPadding: CGFloat = 88
     @ViewBuilder var content: Content
 
     private func revealAnchor(_ proxy: ScrollViewProxy) {
@@ -706,7 +709,7 @@ struct TabScreenScroll<Content: View>: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
-                .padding(.bottom, 88)
+                .padding(.bottom, bottomPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .foregroundStyle(JWPalette.dark.text)
                 .background {
@@ -862,9 +865,15 @@ enum ForecastLayout {
     static let rangeBarHeight: CGFloat = 6
     static let rangeBarMinWidth: CGFloat = 24
 
-    // Charts
+    // Charts. Every series uses one frame. A legend or scrub value floats in
+    // the top corner and does not change that frame. Axis gutters are fixed
+    // so a longer unit or tick cannot resize the plot.
     static let chartHeight: CGFloat = 236
-    static let chartHeightWithLegend: CGFloat = 248
+    /// Clears the fixed y-axis gutter so a corner badge sits on the plot.
+    static let badgeLeading: CGFloat = 52
+    static let yAxisValueWidth: CGFloat = 36
+    static let xAxisLabelHeight: CGFloat = 32
+    static let scrollEndPadding: CGFloat = 8
     static let chartLineWidth: CGFloat = 3
     static let chartRuleWidth: CGFloat = 1.5
     static let chartGridWidth: CGFloat = 0.6
@@ -970,17 +979,27 @@ struct ForecastPanel<Accessory: View, Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ForecastLayout.cardSpacing) {
-            HStack(alignment: .center, spacing: ForecastLayout.spacingM) {
-                Text(title)
-                    .jwSectionHeader()
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: ForecastLayout.spacingS)
-                accessory
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: ForecastLayout.spacingM) {
+                    titleView
+                    Spacer(minLength: ForecastLayout.spacingS)
+                    accessory
+                }
+                VStack(alignment: .leading, spacing: ForecastLayout.spacingS) {
+                    titleView
+                    accessory
+                }
             }
             content
         }
         .jwForecastCard()
+    }
+
+    private var titleView: some View {
+        Text(title)
+            .jwSectionHeader()
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .accessibilityAddTraits(.isHeader)
     }
 }

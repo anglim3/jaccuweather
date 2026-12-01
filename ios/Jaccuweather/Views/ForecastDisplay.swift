@@ -132,6 +132,20 @@ enum ForecastDisplay {
         return percent(parts.reduce(0, +) / Double(parts.count))
     }
 
+    /// Shared y-axis tick text. Width stays put because every chart draws this
+    /// into the same fixed label frame.
+    static func axisValue(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "" }
+        let magnitude = abs(value)
+        if magnitude >= 100 || abs(value - value.rounded()) < 0.001 {
+            return String(Int(value.rounded()))
+        }
+        if magnitude >= 1 {
+            return String(format: "%.1f", value)
+        }
+        return String(format: "%.2f", value)
+    }
+
     static func axisLabel(date: Date, hourly: Bool) -> String {
         let calendar = utcCalendar
         if hourly {
@@ -214,4 +228,32 @@ enum ForecastDisplay {
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()
+}
+
+/// Plot-frame math shared by every forecast chart. A scrub x is mapped into
+/// the sample list without depending on which series is on screen.
+enum ForecastScrub {
+    static func nearestIndex(x: CGFloat, plotMinX: CGFloat, plotWidth: CGFloat, count: Int) -> Int {
+        guard count > 0, plotWidth > 0, x.isFinite, plotMinX.isFinite else { return 0 }
+        let ratio = min(max((x - plotMinX) / plotWidth, 0), 1)
+        if count == 1 { return 0 }
+        let index = Int((ratio * CGFloat(count - 1)).rounded())
+        return min(max(index, 0), count - 1)
+    }
+}
+
+/// Hour-strip geometry. The side inset is what lets the first and last chip
+/// sit in the middle of the strip, matching the chart's selected sample.
+enum ForecastStripSync {
+    static func sideInset(viewport: CGFloat, chip: CGFloat) -> CGFloat {
+        guard viewport.isFinite, chip.isFinite, viewport > chip else { return 0 }
+        return (viewport - chip) / 2
+    }
+
+    static func nearestIndex(to date: Date, dates: [Date]) -> Int? {
+        guard !dates.isEmpty else { return nil }
+        return dates.indices.min { lhs, rhs in
+            abs(dates[lhs].timeIntervalSince(date)) < abs(dates[rhs].timeIntervalSince(date))
+        }
+    }
 }

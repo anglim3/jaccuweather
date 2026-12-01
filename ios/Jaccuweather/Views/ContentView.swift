@@ -45,7 +45,8 @@ struct ContentView: View {
             let whatsNew = WhatsNewStore(currentVersion: WhatsNewStore.bundleVersion)
             // Always evaluate the store so a fresh install records its version.
             let due = whatsNew.shouldPresentOnLaunch() && !whatsNew.notes.isEmpty
-            if !LaunchArgs.showSkeleton, LaunchArgs.showWhatsNew || due {
+            let skipWhatsNew = LaunchArgs.value("whatsNew") == "0"
+            if !LaunchArgs.showSkeleton, !skipWhatsNew, LaunchArgs.showWhatsNew || due {
                 showSettings = false
                 showSearch = false
                 showWhatsNew = true
