@@ -53,9 +53,16 @@ enum ForecastDisplay {
         return "\(Int(value.rounded())) mph"
     }
 
-    static func niceScore(_ value: Double) -> String {
+    /// Whole points, for the big number on an hour chip.
+    static func nicePoints(_ value: Double) -> String {
         guard value.isFinite else { return "—" }
-        return "\(Int(value.rounded()))/10"
+        return "\(Int(value.rounded()))"
+    }
+
+    /// "6 out of 10". The scale stays; the slash does not sit alone on the axis.
+    static func niceScore(_ value: Double) -> String {
+        let points = nicePoints(value)
+        return points == "—" ? points : "\(points) out of 10"
     }
 
     /// "1:00 AM" becomes "1 AM". A non-zero minute stays.

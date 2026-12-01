@@ -580,7 +580,7 @@ struct ForecastView: View {
         case "uv": return "UV"
         case "humidity", "cloud", "brightness": return "%"
         case "pressure": return "inHg"
-        case "niceweather": return "/10"
+        case "niceweather": return "Score"
         case "tides": return "ft"
         case "moon": return "%"
         default: return "°F"
@@ -829,7 +829,7 @@ private struct HourlyStrip: View {
 
     /// Modes with a second line reserve it on every chip, so all chips are the same height.
     private var showsSecondaryLine: Bool {
-        mode == "precip" || mode == "wind" || mode == "uv"
+        mode == "precip" || mode == "wind" || mode == "uv" || mode == "niceweather"
     }
 
     private func chip(_ row: HourRow, previous: HourRow?, emphasized: Bool, selected: Bool) -> some View {
@@ -934,8 +934,9 @@ private struct HourlyStrip: View {
             let value = ForecastDisplay.percent(row.brightness)
             return (value, nil, "\(when), brightness \(value)")
         case "niceweather":
-            let value = ForecastDisplay.niceScore(row.niceScore)
-            return (value, nil, "\(when), nice weather \(value)")
+            let points = ForecastDisplay.nicePoints(row.niceScore)
+            let phrase = ForecastDisplay.niceScore(row.niceScore)
+            return (points, points == "—" ? nil : "out of 10", "\(when), nice weather \(phrase)")
         case "moon":
             let value = ForecastDisplay.moonPercent(row.moonPhase)
             return (value, nil, "\(when), moon \(value)")
