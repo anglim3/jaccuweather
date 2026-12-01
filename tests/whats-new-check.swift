@@ -45,6 +45,16 @@ struct WhatsNewCheck {
         check(!store.shouldPresentOnLaunch(), "second 0.5.1 launch should not present")
         check(d.string(forKey: WhatsNewStore.lastSeenKey) == "0.5.1", "record should write 0.5.1")
 
+        // New marketing version 0.5.3, last-seen already 0.5.1.
+        d = fresh()
+        d.set("0.5.1", forKey: WhatsNewStore.lastSeenKey)
+        store = WhatsNewStore(defaults: d, currentVersion: "0.5.3")
+        check(store.shouldPresentOnLaunch(), "0.5.1 users should see 0.5.3 once")
+        check(d.string(forKey: WhatsNewStore.lastSeenKey) == "0.5.1", "0.5.3 check must not record")
+        store.recordCurrentVersion()
+        check(!store.shouldPresentOnLaunch(), "second 0.5.3 launch should not present")
+        check(d.string(forKey: WhatsNewStore.lastSeenKey) == "0.5.3", "record should write 0.5.3")
+
         // No last-seen key, but prior-use data from 0.4: treat as an upgrade and show.
         d = fresh()
         d.set(Data([1, 2, 3]), forKey: "jaccuweather.placePreference.v1")
@@ -70,7 +80,14 @@ struct WhatsNewCheck {
         check(notes051[0].text == "Cards now use one flat color", "0.5.1 should mention the flat color")
         check(!notes051.contains { $0.text.contains("blue gradient") }, "0.5.1 must not mention a blue gradient")
         store = WhatsNewStore(defaults: d, currentVersion: "0.5.1")
-        check(store.notes == notes051, "store notes should match the current version catalog")
+        check(store.notes == notes051, "0.5.1 store notes should match the 0.5.1 catalog")
+        let notes053 = WhatsNewCatalog.notes(for: "0.5.3")
+        check(notes053.count == 3, "0.5.3 should have three notes")
+        check(notes053[0].text == "Widgets match the app and stay up to date with Apple Weather", "0.5.3 should mention widgets and Apple Weather")
+        check(notes053[1].text == "Large Home Screen widget", "0.5.3 should mention the large widget")
+        check(notes053[2].text == "Weather still loads if the ensemble forecast is slow or unavailable", "0.5.3 should mention loading without the ensemble")
+        store = WhatsNewStore(defaults: d, currentVersion: "0.5.3")
+        check(store.notes == notes053, "store notes should match the current version catalog")
         check(WhatsNewCatalog.notes(for: "9.9.9").isEmpty, "unknown version should be empty")
 
         print("ok")
