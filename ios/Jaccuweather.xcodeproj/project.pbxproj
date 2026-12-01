@@ -144,6 +144,7 @@
 		CE384A472CA2A63A67229074 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28B01C556BF8BAF9FCD4AD00 /* Assets.xcassets */; };
 		F7D9B7E256FF1B1064F57C30 /* Logic in Resources */ = {isa = PBXBuildFile; fileRef = 4738D6F0D0A8E8FF49AA5DEC /* Logic */; };
 		428FF652C950A1850CEBA352 /* Icons in Resources */ = {isa = PBXBuildFile; fileRef = 534073A59D268F18C1B1F5BF /* Icons */; };
+		5D327D1167B7CBDFE895893A /* Meteocons in Resources */ = {isa = PBXBuildFile; fileRef = D923749E17EAB976D2DCE3E7 /* Meteocons */; };
 		E469F0F4FF886DE19EA931C3 /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 25710C4F8FD543D73715C268 /* JavaScriptCore.framework */; };
 		A8903EFF2C79F7EA80421C45 /* MapKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 326B9C05C584CE3CBFC358BE /* MapKit.framework */; };
 		95B69A44879DD1989D10BB18 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A3FFC64D70BFF48ED5587C60 /* WebKit.framework */; };
@@ -229,6 +230,7 @@
 		28B01C556BF8BAF9FCD4AD00 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4738D6F0D0A8E8FF49AA5DEC /* Logic */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Logic; path = Resources/Logic; sourceTree = "<group>"; };
 		534073A59D268F18C1B1F5BF /* Icons */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Icons; path = Resources/Icons; sourceTree = "<group>"; };
+		D923749E17EAB976D2DCE3E7 /* Meteocons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Meteocons; sourceTree = "<group>"; };
 		417756AEA6EE1A0196A34EF9 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		8B8C7AF156515A3B923D6487 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		A9A59C613B31BE98A03908DD /* Secrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.xcconfig; sourceTree = "<group>"; };
@@ -435,6 +437,7 @@
 				54E0BBB289CE66AF4B5FFD0C /* WidgetHorizon.swift */,
 				605B9C88841B03796BA7A1FE /* WidgetPlaceIntent.swift */,
 				55EF3E369E749B76472A8AAC /* WidgetRefresh.swift */,
+				D923749E17EAB976D2DCE3E7 /* Meteocons */,
 				A2678C0ED86FC2DB2E682103 /* Info.plist */,
 				A0FD9FB2CDBCC4C1D12149B6 /* JaccuweatherWidgets.entitlements */,
 			);
@@ -727,6 +730,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3E8BD51AF37D3655299EF02D /* PrivacyInfo.xcprivacy in Resources */,
+				5D327D1167B7CBDFE895893A /* Meteocons in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

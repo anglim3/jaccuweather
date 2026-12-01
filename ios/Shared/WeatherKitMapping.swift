@@ -24,6 +24,23 @@ struct WeatherKitCurrentReading: Equatable {
     var asOf: Date
 }
 
+/// One hour of the WeatherKit hourly forecast, in the units WeatherKit reports.
+struct WeatherKitHourReading: Equatable {
+    var date: Date
+    var temperatureC: Double
+    var conditionRaw: String
+    var isDaylight: Bool
+    /// 0...1
+    var precipitationChance: Double
+}
+
+/// One day of the WeatherKit daily forecast. `date` is the start of the place's day.
+struct WeatherKitDayReading: Equatable {
+    var date: Date
+    var highC: Double
+    var lowC: Double
+}
+
 enum WeatherKitMapping {
     /// Every `WeatherCondition` raw value. Tests walk this list.
     static let allConditionRaws: [String] = [
@@ -105,5 +122,11 @@ enum WeatherKitMapping {
             out["cloud_cover"] = percent(fromFraction: cloud)
         }
         return out
+    }
+
+    /// The day that holds `now`: the last day that starts at or before it, else the first.
+    static func today(in days: [WeatherKitDayReading], now: Date) -> WeatherKitDayReading? {
+        let sorted = days.sorted { $0.date < $1.date }
+        return sorted.last { $0.date <= now } ?? sorted.first
     }
 }

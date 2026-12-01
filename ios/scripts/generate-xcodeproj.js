@@ -69,6 +69,8 @@ const ids = {
   logicBuild: hid('logicBuild'),
   iconsFolder: hid('iconsFolder'),
   iconsBuild: hid('iconsBuild'),
+  meteoconsFolder: hid('meteoconsFolder'),
+  meteoconsBuild: hid('meteoconsBuild'),
   projDebug: hid('projDebug'),
   projRelease: hid('projRelease'),
   targetDebug: hid('targetDebug'),
@@ -306,6 +308,7 @@ const sharedGroupChildren = sharedSources
   .join('\n');
 const widgetGroupChildren = [
   ...widgetSources.map((f) => `\t\t\t\t${widgetIds[f].ref} /* ${path.basename(f)} */,`),
+  `\t\t\t\t${ids.meteoconsFolder} /* Meteocons */,`,
   `\t\t\t\t${ids.widgetPlist} /* Info.plist */,`,
   `\t\t\t\t${ids.widgetEntitlements} /* JaccuweatherWidgets.entitlements */,`,
 ].join('\n');
@@ -341,6 +344,7 @@ ${watchSupportWidgetBuilds}
 		${ids.privacyWatchWidgetBuild} /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.privacyManifest} /* PrivacyInfo.xcprivacy */; };
 		${ids.logicBuild} /* Logic in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.logicFolder} /* Logic */; };
 		${ids.iconsBuild} /* Icons in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.iconsFolder} /* Icons */; };
+		${ids.meteoconsBuild} /* Meteocons in Resources */ = {isa = PBXBuildFile; fileRef = ${ids.meteoconsFolder} /* Meteocons */; };
 		${ids.jsCoreBuild} /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ${ids.jsCore} /* JavaScriptCore.framework */; };
 		${ids.mapKitBuild} /* MapKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ${ids.mapKit} /* MapKit.framework */; };
 		${ids.webKitBuild} /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ${ids.webKit} /* WebKit.framework */; };
@@ -422,6 +426,7 @@ ${watchSupportWidgetBuilds}
 		${ids.assets} /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		${ids.logicFolder} /* Logic */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Logic; path = Resources/Logic; sourceTree = "<group>"; };
 		${ids.iconsFolder} /* Icons */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Icons; path = Resources/Icons; sourceTree = "<group>"; };
+		${ids.meteoconsFolder} /* Meteocons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Meteocons; sourceTree = "<group>"; };
 		${ids.debugXcconfig} /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		${ids.releaseXcconfig} /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		${ids.secretsXcconfig} /* Secrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.xcconfig; sourceTree = "<group>"; };
@@ -721,6 +726,7 @@ ${groupBlock(ids.viewsGroup, 'Views', groups.Views, 'Views')}
 			buildActionMask = 2147483647;
 			files = (
 				${ids.privacyWidgetBuild} /* PrivacyInfo.xcprivacy in Resources */,
+				${ids.meteoconsBuild} /* Meteocons in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
