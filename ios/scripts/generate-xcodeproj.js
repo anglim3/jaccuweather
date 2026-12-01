@@ -28,6 +28,9 @@ function walk(dir, ext, base = dir, acc = []) {
 }
 
 const sources = walk(appDir, '.swift').sort();
+if (!sources.includes('Views/TabEdgeSwipe.swift')) {
+  throw new Error('Views/TabEdgeSwipe.swift missing from the iPhone app sources');
+}
 const sharedSources = walk(sharedDir, '.swift').sort();
 const widgetSources = walk(widgetDir, '.swift').sort();
 const watchSources = walk(watchDir, '.swift').sort();

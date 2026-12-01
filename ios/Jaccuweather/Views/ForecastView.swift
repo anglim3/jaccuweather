@@ -1304,6 +1304,8 @@ private struct ChartScrubSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = UIColor.white.withAlphaComponent(0.001)
+        view.accessibilityIdentifier = TabEdgeSwipe.chartScrubIdentifier
+        view.isAccessibilityElement = false
         let pan = VerticalDeferringPan()
         let coordinator = context.coordinator
         pan.onX = { [weak pan, weak view] in
