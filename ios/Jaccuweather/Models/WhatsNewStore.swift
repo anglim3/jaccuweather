@@ -19,6 +19,11 @@ enum WhatsNewCatalog {
         ],
         "0.5.1": [
             WhatsNewItem(icon: "clear-day", folder: "weather", text: "Cards now use one flat color")
+        ],
+        "0.5.3": [
+            WhatsNewItem(icon: "partly-cloudy-day", folder: "weather", text: "Widgets match the app and stay up to date with Apple Weather"),
+            WhatsNewItem(icon: "mostly-clear-day", folder: "weather", text: "Large Home Screen widget"),
+            WhatsNewItem(icon: "overcast-day", folder: "weather", text: "Weather still loads if the ensemble forecast is slow or unavailable")
         ]
     ]
 
@@ -53,7 +58,7 @@ struct WhatsNewStore {
 
     /// Version string the app reports at runtime.
     static var bundleVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.3"
     }
 
     var lastSeenVersion: String? {
