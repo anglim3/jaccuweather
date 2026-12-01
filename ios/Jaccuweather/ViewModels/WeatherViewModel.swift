@@ -1103,10 +1103,16 @@ final class WeatherViewModel {
             dewPointF: dewPointF,
             usAqi: usAqi,
             usAqiCategory: air?.category,
-            humidityPercent: atmosphere.humidityPercent
+            humidityPercent: atmosphere.humidityPercent,
+            hourly: widgetHourSlots(),
+            usesAppleWeather: currentFromAppleWeather ? true : nil,
+            utcOffsetSeconds: weather?.utcOffset
         )
         WidgetSnapshotStore.save(snapshot)
-        WatchSessionBridge.shared.push(snapshot, alerts: alerts)
+        // The Watch payload stays as it was: no hourly slots.
+        var watchSnapshot = snapshot
+        watchSnapshot.hourly = nil
+        WatchSessionBridge.shared.push(watchSnapshot, alerts: alerts)
         if let temperature = snapshot.temperatureF {
             let condition = conditionDescription.isEmpty ? snapshot.conditionText : conditionDescription
             IntentForecastStore.save(IntentForecastReading(
@@ -1120,6 +1126,24 @@ final class WeatherViewModel {
                 fetchedAt: snapshot.fetchedAt
             ), makeCurrent: true)
         }
+    }
+
+    /// Hours from the current one on, for the iPhone widget's hourly tiles and timeline.
+    private func widgetHourSlots() -> [WidgetHourSlot]? {
+        let offset = weather?.utcOffset ?? 0
+        let slots = hourlyRows.prefix(18).compactMap { row -> WidgetHourSlot? in
+            guard let seconds = LocationHour.absoluteSeconds(localISO: row.time, utcOffsetSeconds: offset) else { return nil }
+            let date = Date(timeIntervalSince1970: seconds)
+            return WidgetHourSlot(
+                date: date,
+                label: WidgetClock.hourLabel(date, utcOffsetSeconds: offset),
+                temperatureF: row.temp,
+                weatherCode: row.code,
+                isDay: row.isDay,
+                precipChance: row.precipChance
+            )
+        }
+        return slots.isEmpty ? nil : slots
     }
 
     /// Naive Open-Meteo sunrise or sunset. Blank values stay off the Watch payload.

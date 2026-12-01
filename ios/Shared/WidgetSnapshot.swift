@@ -1,6 +1,17 @@
 import Foundation
 import WidgetKit
 
+/// One forecast hour for the widget strip and timeline entries.
+/// `label` is the place-local 12-hour clock ("4 PM"), built where the offset is known.
+struct WidgetHourSlot: Codable, Equatable {
+    var date: Date
+    var label: String
+    var temperatureF: Double?
+    var weatherCode: Int?
+    var isDay: Bool
+    var precipChance: Int?
+}
+
 /// Compact current-conditions snapshot shared by the app and the widget extension.
 struct WidgetConditionsSnapshot: Codable, Equatable {
     var locationId: String
@@ -42,14 +53,43 @@ struct WidgetConditionsSnapshot: Codable, Equatable {
     /// Open-Meteo `relative_humidity_2m` for the current conditions, percent.
     /// Missing on older snapshots. The Watch fills it from the forecast when absent.
     var humidityPercent: Double? = nil
+    /// Upcoming hours, oldest first, starting with the current hour. Optional with a
+    /// default so older snapshots and the Watch decode unchanged. The iPhone widget
+    /// uses it for the hourly tiles and to schedule timeline entries.
+    var hourly: [WidgetHourSlot]? = nil
+    /// True when Apple Weather supplied the reading, so the widget shows the attribution.
+    var usesAppleWeather: Bool? = nil
+    /// Place UTC offset in seconds when known (Open-Meteo `utc_offset_seconds`).
+    var utcOffsetSeconds: Int? = nil
 
-    /// WidgetKit reloads on its own about every 20 minutes. Refetch only after this.
+    /// Age after which the Watch and the app treat a reading as due for a refetch.
+    /// The iPhone widget no longer waits for it: every timeline reload tries a live fetch.
     static let refetchAfter: TimeInterval = 40 * 60
     /// Keep the last good reading if a stale refresh fails, then ask to open the app.
     static let showStaleUntil: TimeInterval = 6 * 60 * 60
 
     var age: TimeInterval { Date().timeIntervalSince(fetchedAt) }
     var isFresh: Bool { age < Self.refetchAfter }
+
+    /// Hours strictly after `date`, oldest first.
+    func upcomingSlots(after date: Date, limit: Int) -> [WidgetHourSlot] {
+        Array((hourly ?? []).filter { $0.date > date }.prefix(max(limit, 0)))
+    }
+
+    /// The reading for a later hour, taken from the stored hourly forecast.
+    /// Feels-like is unknown for a future hour, so it is cleared. High, low, and
+    /// the hourly list stay as they are. The iPhone widget draws Meteocons from the
+    /// code, so the Watch-only icon name is left alone.
+    func applying(_ slot: WidgetHourSlot) -> WidgetConditionsSnapshot {
+        var next = self
+        next.temperatureF = slot.temperatureF ?? temperatureF
+        next.feelsLikeF = nil
+        next.weatherCode = slot.weatherCode ?? weatherCode
+        next.isDay = slot.isDay
+        next.conditionText = WidgetWeatherCode.shortText(next.weatherCode)
+        next.precipChance = slot.precipChance ?? precipChance
+        return next
+    }
 
     /// Placeholder used before a forecast response fills the reading.
     static func shell(locationId: String, locationName: String, latitude: Double, longitude: Double) -> WidgetConditionsSnapshot {
@@ -180,6 +220,20 @@ enum WidgetWeatherCode {
 }
 
 enum WidgetClock {
+    /// Twelve-hour clock for a place: "4 PM", "12 AM", or "5:30 PM" for zones off the hour.
+    /// Built by hand so the device's 24-hour setting or locale never changes it.
+    static func hourLabel(_ date: Date, utcOffsetSeconds: Int?) -> String {
+        let offset = utcOffsetSeconds ?? TimeZone.current.secondsFromGMT(for: date)
+        let local = Int(date.timeIntervalSince1970.rounded(.down)) + offset
+        let minutesOfDay = ((local / 60) % 1440 + 1440) % 1440
+        let hour24 = minutesOfDay / 60
+        let minute = minutesOfDay % 60
+        let hour12 = hour24 % 12 == 0 ? 12 : hour24 % 12
+        let suffix = hour24 < 12 ? "AM" : "PM"
+        if minute == 0 { return "\(hour12) \(suffix)" }
+        return "\(hour12):\(String(format: "%02d", minute)) \(suffix)"
+    }
+
     static func compact(_ clock: String) -> String {
         let parts = clock.split(separator: " ")
         guard parts.count >= 2 else { return clock }

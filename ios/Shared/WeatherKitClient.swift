@@ -7,6 +7,10 @@ struct WeatherKitResult {
     var current: WeatherKitCurrentReading
     /// nil when the minute forecast was not requested or is not offered for the place.
     var minutes: [PrecipTimingMinute]?
+    /// nil unless the hourly forecast was requested.
+    var hourly: [WeatherKitHourReading]? = nil
+    /// nil unless the daily forecast was requested.
+    var daily: [WeatherKitDayReading]? = nil
 }
 
 struct WeatherKitAttribution {
@@ -17,7 +21,8 @@ struct WeatherKitAttribution {
     var legalAttributionText: String?
 }
 
-/// Apple WeatherKit for current conditions and the next-hour precipitation line.
+/// Apple WeatherKit for current conditions, the next-hour precipitation line, and
+/// (widgets) the hourly and daily forecast.
 /// Every failure returns nil so callers fall back to Open-Meteo.
 enum WeatherKitClient {
     private static let log = Logger(subsystem: "cloud.janglim.jaccuweather", category: "weatherkit")
@@ -26,6 +31,7 @@ enum WeatherKitClient {
         latitude: Double,
         longitude: Double,
         includeMinute: Bool,
+        includeHourly: Bool = false,
         timeout: TimeInterval = 8
     ) async -> WeatherKitResult? {
         // Race the request against a timer without waiting for the slower side,
@@ -33,7 +39,12 @@ enum WeatherKitClient {
         let gate = FirstResult()
         let result: WeatherKitResult? = await withCheckedContinuation { continuation in
             let request = Task {
-                let value = await fetch(latitude: latitude, longitude: longitude, includeMinute: includeMinute)
+                let value = await fetch(
+                    latitude: latitude,
+                    longitude: longitude,
+                    includeMinute: includeMinute,
+                    includeHourly: includeHourly
+                )
                 if gate.claim() { continuation.resume(returning: value) }
             }
             Task {
@@ -64,9 +75,29 @@ enum WeatherKitClient {
         }
     }
 
-    private static func fetch(latitude: Double, longitude: Double, includeMinute: Bool) async -> WeatherKitResult? {
+    private static func fetch(
+        latitude: Double,
+        longitude: Double,
+        includeMinute: Bool,
+        includeHourly: Bool
+    ) async -> WeatherKitResult? {
         let location = CLLocation(latitude: latitude, longitude: longitude)
         do {
+            if includeHourly && !includeMinute {
+                // One request for the widget: current, the hourly forecast, and the daily high and low.
+                let (current, hourly, daily) = try await WeatherKit.WeatherService.shared.weather(
+                    for: location,
+                    including: .current,
+                    .hourly,
+                    .daily
+                )
+                return WeatherKitResult(
+                    current: reading(current),
+                    minutes: nil,
+                    hourly: hourly.forecast.map(hourReading),
+                    daily: daily.forecast.map(dayReading)
+                )
+            }
             if includeMinute {
                 let (current, minute) = try await WeatherKit.WeatherService.shared.weather(
                     for: location,
@@ -102,6 +133,24 @@ enum WeatherKitClient {
             conditionRaw: c.condition.rawValue,
             cloudCoverFraction: c.cloudCover,
             asOf: c.date
+        )
+    }
+
+    private static func hourReading(_ h: HourWeather) -> WeatherKitHourReading {
+        WeatherKitHourReading(
+            date: h.date,
+            temperatureC: h.temperature.converted(to: .celsius).value,
+            conditionRaw: h.condition.rawValue,
+            isDaylight: h.isDaylight,
+            precipitationChance: h.precipitationChance
+        )
+    }
+
+    private static func dayReading(_ d: DayWeather) -> WeatherKitDayReading {
+        WeatherKitDayReading(
+            date: d.date,
+            highC: d.highTemperature.converted(to: .celsius).value,
+            lowC: d.lowTemperature.converted(to: .celsius).value
         )
     }
 

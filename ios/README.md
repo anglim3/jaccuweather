@@ -42,15 +42,17 @@ Pick any iPhone simulator and Run. **Features → Location → Custom Location**
 
 ### Home Screen and Lock Screen widgets
 
-`JaccuweatherWidgets` shows current conditions on the Home Screen (small and medium) and the Lock Screen (circular, rectangular, and inline). It reloads about every 20 minutes. Home Screen widgets use the website Horizon background — navy gradient, cyan, gold, and indigo glows — plus glass chips and a serif place name. Lock Screen accessories use that same hierarchy, and the Horizon fill when the system draws a widget background.
+`JaccuweatherWidgets` shows current conditions on the Home Screen (small, medium, and large) and the Lock Screen (circular, rectangular, and inline). Home Screen widgets use the app's flat navy card color, glass tiles, a serif place name, and Meteocons (PNGs in `JaccuweatherWidgets/Meteocons`, never SF Symbols). Medium and large show equal-size hourly tiles with 12-hour labels, and the Apple Weather credit when WeatherKit supplied the reading.
 
-**Paid Apple Developer team.** The app and the extension share the App Group `group.cloud.janglim.jaccuweather`. After a forecast refresh, the app writes the active place and current conditions there. A snapshot newer than about 40 minutes is what the widget shows when the widget has no chosen place, or when that snapshot is the chosen place. A chosen place that differs from the snapshot is loaded from Open-Meteo, so changing the place inside the app does not replace a widget that was set to another city. When the snapshot is that same place and it is older than about 40 minutes, the extension refreshes it from Open-Meteo.
+**Freshness.** Every time WidgetKit calls the timeline, the extension fetches the place live: WeatherKit for current conditions, the hourly forecast, and today's high and low, with Open-Meteo as the fallback and for anything WeatherKit leaves out. It then lays out an entry now plus one per upcoming hour (up to 7), so the temperature and condition advance on the hour, and asks to reload in about 30 minutes. A fresh App Group snapshot no longer skips the fetch; it is the instant first paint and the fallback when the fetch fails (kept for up to 6 hours).
 
-**Free Apple ID / Personal Team.** App Groups cannot be provisioned, so the shared container is missing and the snapshot is never written. Touch and hold the widget, tap **Edit Widget**, and search for a city or enter latitude and longitude (for example `47.61, -122.33`). The extension loads that place from `api.open-meteo.com/v1/forecast`. The same Open-Meteo path is used when a snapshot exists but belongs to a different place, and when the matching snapshot is stale.
+**Paid Apple Developer team.** The app and the extension share the App Group `group.cloud.janglim.jaccuweather`. After a forecast refresh, the app writes the active place, current conditions, and hourly forecast there. A widget with no chosen place follows that snapshot's place and refreshes it live. A widget with a chosen place loads that place live, and only uses the snapshot as a fallback when it is the same place, so changing the place inside the app does not replace a widget that was set to another city. A widget only writes back to the snapshot when it is that snapshot's place.
+
+**Free Apple ID / Personal Team.** App Groups cannot be provisioned, so the shared container is missing and the snapshot is never written. Touch and hold the widget, tap **Edit Widget**, and search for a city or enter latitude and longitude (for example `47.61, -122.33`). The extension loads that place from WeatherKit, or from `api.open-meteo.com/v1/forecast` when WeatherKit fails.
 
 Install the app, then:
 
-1. Home Screen: long-press, tap **+**, search **Jaccuweather**, and add the small or medium widget.
+1. Home Screen: long-press, tap **+**, search **Jaccuweather**, and add the small, medium, or large widget.
 2. If the widget says to choose a place, touch and hold it, tap **Edit Widget**, and search for a city or enter coordinates.
 3. Lock Screen: long-press, tap **Customize**, and add the circular or rectangular Jaccuweather accessory. It uses the same place.
 
