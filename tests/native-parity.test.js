@@ -286,6 +286,32 @@ test('Xcode copies Logic and Icons to the app root, not a Resources folder', () 
   assert.ok(fs.existsSync(path.join(root, 'ios/Jaccuweather/Resources/Icons/weather')));
 });
 
+test('daily wind gusts from the forecast API stay on the 14-day series', () => {
+  const logic = loadLogic();
+  const raw = ensembleFixture();
+  raw.hourly.wind_gusts_10m = [12, 18, 9];
+  raw.daily.wind_gusts_10m_max = [26.24, null, 32.4];
+  raw.daily.time = ['2026-06-01', '2026-06-02', '2026-06-03'];
+  const native = logic.normalizeEnsembleForNative(raw, 47.6, -122.3);
+  assert.deepEqual(Array.from(native.daily.wind_gusts_10m_max), [26.2, null, 32.4]);
+  assert.equal(native.hourly.wind_gusts_10m[0], 12);
+
+  const ensemble = ensembleFixture();
+  ensemble.daily.time = ['2026-06-01', '2026-06-02'];
+  ensemble.daily.wind_gusts_10m_max_ecmwf_ifs025_ensemble = [20, 30];
+  ensemble.daily.wind_gusts_10m_max_ncep_gefs_seamless = [10, 40];
+  ensemble.daily.wind_gusts_10m_max_icon_seamless_eps = [null, null];
+  ensemble.daily.wind_gusts_10m_max_member01_ncep_gefs_seamless = [30, 50];
+  const averaged = logic.normalizeEnsembleForNative(ensemble, 47.6, -122.3);
+  assert.deepEqual(Array.from(averaged.daily.wind_gusts_10m_max), [20, 40]);
+
+  const hourlyOnly = ensembleFixture();
+  hourlyOnly.hourly.wind_gusts_10m_icon_seamless = [40, 50, 60];
+  const omitted = logic.normalizeEnsembleForNative(hourlyOnly, 47.6, -122.3);
+  assert.equal(omitted.daily.wind_gusts_10m_max, undefined);
+  assert.equal(omitted.hourly.wind_gusts_10m[0], 40);
+});
+
 test('native ensemble keeps cloud layers and circular-mean wind', () => {
   const logic = loadLogic();
   const raw = ensembleFixture();

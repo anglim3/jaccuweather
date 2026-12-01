@@ -124,7 +124,7 @@ struct DayRow: Identifiable, Equatable {
     let sunsetClock: String
     let iconFile: String
     let snowSum: Double
-    let gust: Double
+    let gust: Double?
     let humidityAvg: Double
     let cloudLowAvg: Double
     let cloudMidAvg: Double
@@ -1522,7 +1522,7 @@ struct DerivedForecast {
                 sunsetClock: clock(sunset),
                 iconFile: logic.weatherIconFile(code: code.map { Int($0) }, isDay: true, precipProbability: chance),
                 snowSum: (daySnow.indices.contains(index) ? daySnow[index] : nil) ?? 0,
-                gust: (dayGust.indices.contains(index) ? dayGust[index] : nil) ?? 0,
+                gust: dayGust.indices.contains(index) ? dayGust[index] : nil,
                 humidityAvg: average("relative_humidity_2m", date),
                 cloudLowAvg: average("cloud_cover_low", date),
                 cloudMidAvg: average("cloud_cover_mid", date),
