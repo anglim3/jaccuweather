@@ -43,8 +43,12 @@ test('ForecastWork treats forecast as required and ensemble as optional', () => 
   const src = read('ViewModels/WeatherViewModel.swift');
   const work = src.slice(src.indexOf('private enum ForecastWork'), src.indexOf('struct DerivedForecast'));
   assert.match(work, /async let coreResult = Self\.coreForecast/);
-  assert.match(work, /async let ensembleResult = Self\.optionalEnsemble/);
-  assert.match(work, /try ForecastSelection\.choose\(core: await coreResult, ensemble: await ensembleResult\)/);
+  assert.match(work, /Task\.detached\(priority: \.userInitiated\) \{\s*await Self\.optionalEnsemble/);
+  assert.ok(!/async let ensembleResult/.test(work));
+  assert.ok(!/ensemble: await ensembleResult/.test(work));
+  assert.match(work, /try await ForecastRace\.firstPaint\(core: core, ensemble: ensembleTask, grace: ensembleGrace\)/);
+  assert.match(work, /ensembleGrace: TimeInterval = ForecastRace\.defaultGrace/);
+  assert.ok(!/ensembleTask\.cancel\(\)/.test(work));
   assert.match(work, /EnsembleBackoff\(\)/);
   assert.match(work, /shouldSkip\(\)/);
   assert.match(work, /LaunchArgs\.ensembleFail/);
@@ -58,10 +62,42 @@ test('refresh sets errorMessage only from the core forecast failure path', () =>
   const src = read('ViewModels/WeatherViewModel.swift');
   const refresh = src.slice(src.indexOf('func refresh() async'), src.indexOf('func select(_ place'));
   assert.equal(refresh.match(/errorMessage = error\.localizedDescription/g).length, 1);
-  assert.match(refresh, /ensembleAvailable = ensembleStatus == \.available/);
+  assert.match(refresh, /ensembleAvailable = loaded\.ensembleStatus == \.available/);
   assert.ok(!/ensemble[^\n]*errorMessage/i.test(refresh.replace(/\/\/[^\n]*/g, '')));
   assert.ok(!src.includes('Fetching ensemble forecast'));
   assert.ok(src.includes('"Fetching forecast…"'));
+});
+
+test('refresh paints the first result, then upgrades late without errors or blocking', () => {
+  const src = read('ViewModels/WeatherViewModel.swift');
+  const refresh = src.slice(src.indexOf('func refresh() async'), src.indexOf('func select(_ place'));
+  const first = refresh.indexOf('apply(loaded.derived');
+  const loaderOff = refresh.indexOf('isLoading = false', first);
+  const late = refresh.indexOf('loaded.lateEnsemble');
+  const pollen = refresh.indexOf('await pollenTask.value');
+  assert.ok(first > 0 && loaderOff > first && late > loaderOff && pollen > late);
+  const block = refresh.slice(late, pollen);
+  assert.match(block, /await lateEnsemble\.value/);
+  assert.match(block, /serial == self\.refreshSerial/);
+  assert.match(block, /ensembleAvailable = true/);
+  assert.ok(!/errorMessage/.test(block));
+  const work = src.slice(src.indexOf('private enum ForecastWork'), src.indexOf('struct DerivedForecast'));
+  assert.match(work, /guard case \.success\(let averaged\) = await ensembleTask\.value else \{ return nil \}/);
+});
+
+test('-ensemble hang launch flag is DEBUG only and keeps -ensemble fail', () => {
+  const src = read('JaccuweatherApp.swift');
+  const debug = src.slice(src.indexOf('#if DEBUG'), src.indexOf('#else'));
+  const release = src.slice(src.indexOf('#else'), src.indexOf('#endif'));
+  assert.match(debug, /static var ensembleHang: Bool \{ value\("ensemble"\) == "hang" \}/);
+  assert.match(debug, /ensembleFail: Bool \{ value\("ensemble"\) == "fail" \}/);
+  assert.match(release, /static var ensembleHang: Bool \{ false \}/);
+  const work = read('ViewModels/WeatherViewModel.swift');
+  const opt = work.slice(work.indexOf('private static func optionalEnsemble'), work.indexOf('private static func appleWeather'));
+  const hangAt = opt.indexOf('LaunchArgs.ensembleHang');
+  assert.ok(hangAt > 0 && hangAt < opt.indexOf('WeatherService().ensemble'));
+  assert.match(opt, /30_000_000_000/);
+  assert.match(opt, /EnsembleSkipReason\.debugHang/);
 });
 
 test('HTTPClient does not retry ensemble 429s and records a backoff', () => {
