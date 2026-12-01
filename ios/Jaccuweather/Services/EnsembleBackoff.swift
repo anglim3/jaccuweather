@@ -10,6 +10,9 @@ enum EnsembleStatus: Equatable {
 enum EnsembleSkipReason: Error, Equatable {
     case backoff
     case debugFailure
+    case debugHang
+    /// The ensemble had not finished when the first paint grace ended.
+    case notReady
 }
 
 /// Persisted backoff for the Open-Meteo ensemble host. Foundation only, so a
@@ -107,5 +110,66 @@ enum ForecastSelection {
             return (averaged, .available)
         }
         return (try core.get(), .unavailable)
+    }
+}
+
+/// Lets the first screen paint without waiting for a slow ensemble. The ensemble
+/// runs in an unstructured task that this code never cancels, so it can finish
+/// later and upgrade the screen.
+enum ForecastRace {
+    /// How long the first paint waits for the ensemble once the core forecast is ready.
+    static let defaultGrace: TimeInterval = 2
+
+    /// Returns the ensemble result if it finishes within `grace`, otherwise nil.
+    /// An already finished task returns at once. The task is left running when the
+    /// grace expires.
+    static func wait<Value: Sendable>(
+        for task: Task<Result<Value, Error>, Never>,
+        grace: TimeInterval
+    ) async -> Result<Value, Error>? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Result<Value, Error>?, Never>) in
+            let gate = Gate<Result<Value, Error>>(continuation)
+            let timer = Task {
+                let nanos = UInt64(max(grace, 0) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanos)
+                gate.finish(nil)
+            }
+            Task {
+                let result = await task.value
+                gate.finish(result)
+                timer.cancel()
+            }
+        }
+    }
+
+    /// Picks the first-paint bundle. The core forecast is required. The ensemble gets
+    /// `grace` to finish; `ensemblePending` is true when it did not and is still running.
+    static func firstPaint<Value: Sendable>(
+        core: Result<Value, Error>,
+        ensemble: Task<Result<Value, Error>, Never>,
+        grace: TimeInterval
+    ) async throws -> (bundle: Value, status: EnsembleStatus, ensemblePending: Bool) {
+        let early = await wait(for: ensemble, grace: grace)
+        let result: Result<Value, Error> = early ?? .failure(EnsembleSkipReason.notReady)
+        let picked = try ForecastSelection.choose(core: core, ensemble: result)
+        return (picked.bundle, picked.status, early == nil)
+    }
+
+    /// Resumes its continuation exactly once, from whichever side finishes first.
+    private final class Gate<Output>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Output?, Never>?
+
+        init(_ continuation: CheckedContinuation<Output?, Never>) {
+            self.continuation = continuation
+        }
+
+        func finish(_ value: Output?) {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume(returning: value)
+        }
     }
 }

@@ -675,15 +675,27 @@ final class WeatherViewModel {
         }
 
         do {
-            let (bundle, derived, source, ensembleStatus) = try await weatherTask.value
+            let loaded = try await weatherTask.value
             guard serial == refreshSerial else { return }
-            ensembleAvailable = ensembleStatus == .available
-            apply(derived, bundle: bundle, source: source)
-            publishSnow(from: derived.daily, latitude: lat, longitude: lon, serial: serial)
+            let bundle = loaded.bundle
+            ensembleAvailable = loaded.ensembleStatus == .available
+            apply(loaded.derived, bundle: bundle, source: loaded.source)
+            publishSnow(from: loaded.derived.daily, latitude: lat, longitude: lon, serial: serial)
             if followsDeviceLocation && !sessionPinsLocation {
                 rememberDevicePlace()
             }
             isLoading = false
+            if let lateEnsemble = loaded.lateEnsemble {
+                // The ensemble missed the grace window. Upgrade later without holding up
+                // the rest of this refresh. A late failure keeps the core values.
+                Task { @MainActor [weak self] in
+                    guard let upgraded = await lateEnsemble.value else { return }
+                    guard let self, serial == self.refreshSerial else { return }
+                    self.ensembleAvailable = true
+                    self.apply(upgraded.1, bundle: upgraded.0, source: upgraded.2)
+                    self.publishSnow(from: upgraded.1.daily, latitude: lat, longitude: lon, serial: serial)
+                }
+            }
 
             let pollen = await pollenTask.value
             let alertsLoad = await alertsTask.value
@@ -1244,22 +1256,59 @@ enum CurrentSource {
     case openMeteo
 }
 
+/// A forecast ready to show, with the current-conditions source and ensemble status.
+private typealias ForecastBundle = (WeatherBundle, DerivedForecast, CurrentSource)
+
 private enum ForecastWork {
-    /// Prefers the ensemble when it loads. Falls back to the core forecast when the
-    /// ensemble fails. Throws only when both requests fail.
-    static func load(latitude: Double, longitude: Double) async throws -> (WeatherBundle, DerivedForecast, CurrentSource, EnsembleStatus) {
+    /// Shown right away: core (or ensemble, when it made the grace window) plus the overlay.
+    /// `lateEnsemble` is set when the ensemble was still running at first paint. It resolves
+    /// to the upgraded forecast, or nil when the ensemble failed.
+    struct Loaded {
+        let bundle: WeatherBundle
+        let derived: DerivedForecast
+        let source: CurrentSource
+        let ensembleStatus: EnsembleStatus
+        let lateEnsemble: Task<ForecastBundle?, Never>?
+    }
+
+    /// Prefers the ensemble when it loads within the grace window. Otherwise returns the core
+    /// forecast and leaves the ensemble running. Throws only when the core forecast fails and
+    /// no ensemble result is in hand.
+    static func load(
+        latitude: Double,
+        longitude: Double,
+        ensembleGrace: TimeInterval = ForecastRace.defaultGrace
+    ) async throws -> Loaded {
         async let appleWeather = Self.appleWeather(latitude: latitude, longitude: longitude)
         async let coreResult = Self.coreForecast(latitude: latitude, longitude: longitude)
-        async let ensembleResult = Self.optionalEnsemble(latitude: latitude, longitude: longitude)
-        let selection = try ForecastSelection.choose(core: await coreResult, ensemble: await ensembleResult)
-        let aligned = selection.bundle.alignedToLocationHour()
-        let status = selection.status
-        guard let kit = await appleWeather else {
-            let derived = DerivedForecast.build(aligned, latitude: latitude, longitude: longitude)
-            return (aligned, derived, .openMeteo, status)
+        // Unstructured on purpose: it must outlive this call when it is slow.
+        let ensembleTask = Task.detached(priority: .userInitiated) {
+            await Self.optionalEnsemble(latitude: latitude, longitude: longitude)
         }
-        // Any WeatherKit failure returned nil above and kept the Open-Meteo values.
-        // The overlay applies to whichever bundle was chosen.
+        let core = await coreResult
+        let first = try await ForecastRace.firstPaint(core: core, ensemble: ensembleTask, grace: ensembleGrace)
+        // WeatherKit has been running alongside the core request and the grace window.
+        let kit = await appleWeather
+        let shown = Self.assemble(first.bundle, kit: kit, latitude: latitude, longitude: longitude)
+
+        var late: Task<ForecastBundle?, Never>?
+        if first.ensemblePending {
+            late = Task.detached(priority: .userInitiated) {
+                guard case .success(let averaged) = await ensembleTask.value else { return nil }
+                return Self.assemble(averaged, kit: kit, latitude: latitude, longitude: longitude)
+            }
+        }
+        return Loaded(bundle: shown.0, derived: shown.1, source: shown.2, ensembleStatus: first.status, lateEnsemble: late)
+    }
+
+    /// Any WeatherKit failure arrives as nil and keeps the Open-Meteo values.
+    /// The overlay applies to whichever bundle was chosen.
+    private static func assemble(_ chosen: WeatherBundle, kit: WeatherKitResult?, latitude: Double, longitude: Double) -> ForecastBundle {
+        let aligned = chosen.alignedToLocationHour()
+        guard let kit else {
+            let derived = DerivedForecast.build(aligned, latitude: latitude, longitude: longitude)
+            return (aligned, derived, .openMeteo)
+        }
         var payload = aligned.root.raw
         payload["current"] = WeatherKitMapping.overlay(current: aligned.current.raw, with: kit.current)
         let merged = WeatherBundle(root: JSONMap(payload))
@@ -1273,7 +1322,7 @@ private enum ForecastWork {
         if let label = WeatherKitMapping.pressureTrendLabel(kit.current.pressureTrend) {
             derived.pressureTrend = label
         }
-        return (merged, derived, .appleWeather, status)
+        return (merged, derived, .appleWeather)
     }
 
     private static func coreForecast(latitude: Double, longitude: Double) async -> Result<WeatherBundle, Error> {
@@ -1287,6 +1336,10 @@ private enum ForecastWork {
     private static func optionalEnsemble(latitude: Double, longitude: Double) async -> Result<WeatherBundle, Error> {
         #if DEBUG
         if LaunchArgs.ensembleFail { return .failure(EnsembleSkipReason.debugFailure) }
+        if LaunchArgs.ensembleHang {
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            return .failure(EnsembleSkipReason.debugHang)
+        }
         #endif
         let backoff = EnsembleBackoff()
         if backoff.shouldSkip() { return .failure(EnsembleSkipReason.backoff) }
