@@ -44,6 +44,7 @@ struct WatchGlanceView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .modifier(WatchDebugTextSize())
         .task { await model.start() }
         .onOpenURL { model.open($0) }
         .onAppear { presentSampleDetailIfNeeded() }
@@ -67,8 +68,15 @@ struct WatchGlanceView: View {
         ZStack {
             WidgetHorizonBackground()
                 .ignoresSafeArea()
-            fittedStack(metrics)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            GeometryReader { geo in
+                ScrollView(.vertical) {
+                    // The reader sits in the safe area, but the scroll view
+                    // can still show a slice below it. Add the top inset so
+                    // the hero fills the first visible screen.
+                    fittedStack(metrics, viewportHeight: geo.size.height + geo.safeAreaInsets.top)
+                }
+                .scrollIndicators(.hidden)
+            }
         }
     }
 
@@ -77,12 +85,7 @@ struct WatchGlanceView: View {
         WKInterfaceDevice.current().screenBounds.height >= 240 ? .regular : .compact
     }
 
-    /// Short face: wind and humidity on the sun line. UV only when both are missing.
-    private var compactChips: [WatchAtmosphere.GlanceLine] {
-        WatchAtmosphere.glanceChips(model.snapshot.atmosphereMetrics, roomy: false)
-    }
-
-    /// Roomy face: wind or UV, with humidity beside it when the forecast has it.
+    /// Wind or UV, with humidity beside it when the forecast has it. Below the fold on every size.
     private var roomyChips: [WatchAtmosphere.GlanceLine] {
         WatchAtmosphere.glanceChips(model.snapshot.atmosphereMetrics, roomy: true)
     }
@@ -92,62 +95,42 @@ struct WatchGlanceView: View {
         WatchAQI.chip(usAqi: model.snapshot.usAqi, category: model.snapshot.usAqiCategory)
     }
 
-    private func fittedStack(_ metrics: WatchGlanceMetrics) -> some View {
-        glanceStack(metrics)
+    private func fittedStack(_ metrics: WatchGlanceMetrics, viewportHeight: CGFloat) -> some View {
+        glanceStack(metrics, viewportHeight: viewportHeight)
             .padding(.horizontal, metrics.horizontalPadding)
             .padding(.bottom, metrics.bottomPadding)
     }
 
-    private func glanceStack(_ metrics: WatchGlanceMetrics) -> some View {
+    /// Quiet first screen: place, icon, temperature, one condition word.
+    /// Everything else sits below the fold in the same scroll.
+    private func glanceStack(_ metrics: WatchGlanceMetrics, viewportHeight: CGFloat) -> some View {
         let fetchedAt = model.snapshot.fetchedAt
         return VStack(spacing: metrics.spacing) {
             TimelineView(.everyMinute) { _ in
                 // The schedule date can sit at the start of the minute. The age
                 // uses the actual clock so a reading does not look an hour younger.
                 let line = WatchFreshness.line(fetchedAt: fetchedAt, now: Date())
-                VStack(spacing: metrics.spacing) {
-                    placeTitle(metrics)
+                VStack(spacing: 0) {
+                    VStack(spacing: 6) {
+                        placeTitle(metrics)
+                        readingRow(metrics, stale: line?.isStale == true)
+                        if let word = heroCondition {
+                            Text(word)
+                                .font(.system(size: metrics.detailSize, weight: .medium))
+                                .foregroundStyle(WidgetHorizon.muted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .opacity(line?.isStale == true ? 0.55 : 1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: viewportHeight, maxHeight: viewportHeight, alignment: .center)
                     if let line {
                         WatchFreshnessLabel(line: line, compact: metrics.foldsMetric)
                     }
-                    readingRow(metrics, stale: line?.isStale == true)
                 }
             }
-            if !metrics.foldsMetric, let aqi = aqiChip {
-                WatchAQIChip(chip: aqi, compact: false)
-            }
-            if metrics.foldsMetric {
-                if let sun = model.sun, sun.line != nil {
-                    WatchSunRow(sun: sun, size: metrics.sunSize, chips: compactChips)
-                } else if !compactChips.isEmpty {
-                    WatchAtmosphereChips(chips: compactChips, size: metrics.sunSize)
-                }
-            } else {
-                if let sun = model.sun, sun.line != nil {
-                    WatchSunRow(sun: sun, size: metrics.sunSize)
-                }
-                if !roomyChips.isEmpty {
-                    WatchAtmosphereChips(chips: roomyChips, size: metrics.sunSize)
-                }
-            }
-            if let alert = model.alert {
-                Button {
-                    detail = .alert
-                } label: {
-                    WatchAlertBadge(alert: alert)
-                }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("watch-alert-badge")
-                .accessibilityLabel(alert.spokenLabel)
-                .accessibilityHint("Shows alert details")
-            }
-            WatchHourlyStrip(hours: model.hours, style: metrics.hourly) { hour in
-                detail = .hour(hour)
-            }
-            WatchDailyStrip(days: model.days, style: metrics.daily) { day in
-                detail = .day(day)
-            }
+            belowFold(metrics)
+                .padding(.bottom, 24)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(model.accessibilityLabel)
@@ -177,57 +160,78 @@ struct WatchGlanceView: View {
         }
     }
 
-    /// Temperature, dew point, and feels-like. Dimmed when the reading is stale.
-    /// The freshness line stays outside this row so "Stale" stays readable.
-    private func readingRow(_ metrics: WatchGlanceMetrics, stale: Bool) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            symbol(metrics)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 4) {
-                    Text(model.temperatureText)
-                        .font(WidgetHorizon.tempFont(size: metrics.tempSize))
-                        .foregroundStyle(WidgetHorizon.text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                        .layoutPriority(1)
-                    if let dew = WatchDewPoint.chip(fahrenheit: model.snapshot.dewPointF) {
-                        WatchDewChip(chip: dew, compact: metrics.foldsMetric)
-                    }
-                }
-                detailLine(metrics)
+    /// Condition word for the hero. Uses the snapshot text, not `model.conditionText`,
+    /// which is empty whenever the feels-like chip is hidden. Hidden while there is no
+    /// temperature yet, and never shows the "Updating" placeholder.
+    private var heroCondition: String? {
+        guard model.snapshot.temperatureF != nil else { return nil }
+        let word = model.snapshot.conditionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty, word.lowercased() != "updating" else { return nil }
+        return word
+    }
+
+    /// Details under the fold, in reading order. Each piece appears only when present.
+    @ViewBuilder
+    private func belowFold(_ metrics: WatchGlanceMetrics) -> some View {
+        feelsLine(metrics)
+        if let dew = WatchDewPoint.chip(fahrenheit: model.snapshot.dewPointF) {
+            WatchDewChip(chip: dew, compact: metrics.foldsMetric)
+        }
+        if let aqi = aqiChip {
+            WatchAQIChip(chip: aqi, compact: metrics.foldsMetric)
+        }
+        if let sun = model.sun, sun.line != nil {
+            WatchSunRow(sun: sun, size: metrics.sunSize)
+        }
+        if !roomyChips.isEmpty {
+            WatchAtmosphereChips(chips: roomyChips, size: metrics.sunSize)
+        }
+        if let alert = model.alert {
+            Button {
+                detail = .alert
+            } label: {
+                WatchAlertBadge(alert: alert)
             }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("watch-alert-badge")
+            .accessibilityLabel(alert.spokenLabel)
+            .accessibilityHint("Shows alert details")
+        }
+        WatchHourlyStrip(hours: model.hours, style: metrics.hourly) { hour in
+            detail = .hour(hour)
+        }
+        WatchDailyStrip(days: model.days, style: metrics.daily) { day in
+            detail = .day(day)
+        }
+    }
+
+    /// Icon and the large temperature. Dimmed when the reading is stale.
+    /// The freshness line lives below the fold and stays undimmed.
+    private func readingRow(_ metrics: WatchGlanceMetrics, stale: Bool) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            symbol(metrics)
+            Text(model.temperatureText)
+                .font(WidgetHorizon.tempFont(size: metrics.tempSize))
+                .foregroundStyle(WidgetHorizon.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .layoutPriority(1)
         }
         .opacity(stale ? 0.55 : 1)
     }
 
-    /// Feels-like under the temperature when it differs by at least 2°F.
-    /// Otherwise the condition occupies that same line, so a short face
-    /// does not gain a row. The condition stays a second line only when
-    /// the feels-like chip is visible and the hour strip is still empty.
-    private func detailLine(_ metrics: WatchGlanceMetrics) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let chip = model.feelsChip {
-                Text(chip.text)
-                    .font(.system(size: metrics.detailSize, weight: .semibold))
-                    .foregroundStyle(WidgetHorizon.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(metrics.foldsMetric ? 0.5 : 0.7)
-                    .accessibilityIdentifier("watch-feels")
-                    .accessibilityLabel(chip.spoken)
-            } else if !model.detailText.isEmpty {
-                Text(model.detailText)
-                    .font(.system(size: metrics.detailSize, weight: .semibold))
-                    .foregroundStyle(WidgetHorizon.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(metrics.foldsMetric ? 0.5 : 0.7)
-            }
-            if model.hours.isEmpty, !model.conditionText.isEmpty {
-                Text(model.conditionText)
-                    .font(.system(size: metrics.detailSize, weight: .medium))
-                    .foregroundStyle(WidgetHorizon.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(metrics.foldsMetric ? 0.5 : 0.7)
-            }
+    /// Feels-like, shown when it differs by at least 2°F (the model hides the chip otherwise).
+    @ViewBuilder
+    private func feelsLine(_ metrics: WatchGlanceMetrics) -> some View {
+        if let chip = model.feelsChip {
+            Text(chip.text)
+                .font(.system(size: metrics.detailSize, weight: .semibold))
+                .foregroundStyle(WidgetHorizon.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(metrics.foldsMetric ? 0.5 : 0.7)
+                .accessibilityIdentifier("watch-feels")
+                .accessibilityLabel(chip.spoken)
         }
     }
 
@@ -247,23 +251,13 @@ struct WatchGlanceView: View {
         #endif
     }
 
-    @ViewBuilder
     private func placeTitle(_ metrics: WatchGlanceMetrics) -> some View {
-        if metrics.foldsMetric, let aqi = aqiChip {
-            HStack(spacing: 2) {
-                WatchAQIChip(chip: aqi, compact: true)
-                    .layoutPriority(1)
-                placeName(metrics)
+        ZStack {
+            placeName(metrics)
+                .padding(.horizontal, 22)
+            HStack {
+                Spacer(minLength: 0)
                 placesButton(metrics)
-            }
-        } else {
-            ZStack {
-                placeName(metrics)
-                    .padding(.horizontal, 22)
-                HStack {
-                    Spacer(minLength: 0)
-                    placesButton(metrics)
-                }
             }
         }
     }
@@ -316,6 +310,34 @@ struct WatchGlanceView: View {
                     }
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// Debug launches can pin Dynamic Type with `-watchTextSize accessibility5` or `large`.
+private struct WatchDebugTextSize: ViewModifier {
+    func body(content: Content) -> some View {
+        if let size = Self.forced {
+            content.dynamicTypeSize(size)
+        } else {
+            content
+        }
+    }
+
+    private static var forced: DynamicTypeSize? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-watchTextSize"), index + 1 < args.count else { return nil }
+        switch args[index + 1] {
+        case "large", "default":
+            return .large
+        case "accessibility5":
+            return .accessibility5
+        default:
+            return nil
+        }
+        #else
+        return nil
+        #endif
     }
 }
 
