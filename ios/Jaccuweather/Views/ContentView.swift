@@ -37,6 +37,7 @@ struct ContentView: View {
         }
         .tint(theme.accent)
         .modifier(LegacyTabBarChrome())
+        .tabEdgeSwipe(tab: $tab)
         .task { await model.bootstrap() }
         .onAppear {
             // A skeleton capture launch keeps sheets closed.
