@@ -1051,16 +1051,31 @@ function getAlertIconFile(eventType) {
 }
 
 function calculateMoonPhase(date) {
-    // Calculate days since known new moon (January 6, 2000 18:14 UTC)
-    const knownNewMoon = new Date('2000-01-06T18:14:00Z');
-    const daysSinceNewMoon = (date - knownNewMoon) / (1000 * 60 * 60 * 24);
+    // SunCalc's phase (Meeus) for this instant. A mean synodic month counted
+    // from 2000-01-06 drifts by about a day, enough to name a last quarter
+    // as waning gibbous. 0 and 1 are new, 0.25 first quarter, 0.5 full,
+    // 0.75 last quarter. The phase is the same at every latitude; only a
+    // drawn disc would mirror the lit limb south of the equator. This UI
+    // picks a Unicode moon glyph, not a Meteocon and not a drawn disc.
+    const when = date instanceof Date ? date : new Date(date);
+    const illum = (typeof SunCalc !== 'undefined' && SunCalc.getMoonIllumination)
+        ? SunCalc.getMoonIllumination(when)
+        : null;
+    let phase = illum && Number.isFinite(illum.phase) ? illum.phase : 0;
+    phase = phase % 1;
+    if (phase < 0) phase += 1;
+    return phase;
+}
 
-    // Moon cycle is approximately 29.53058867 days
-    const moonCycle = 29.53058867;
-    const phase = (daysSinceNewMoon % moonCycle) / moonCycle;
-
-    // Ensure phase is between 0 and 1
-    return phase < 0 ? phase + 1 : phase;
+// Phase for a place's calendar day, sampled at local noon. UTC midnight of a
+// YYYY-MM-DD string is the previous evening in the Americas, so a full moon
+// that evening is still reported as waxing gibbous.
+function moonPhaseOnLocalDate(dateString, utcOffsetSeconds) {
+    const day = String(dateString || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return 0;
+    const ms = parseLocationLocalIso(day + 'T12:00', utcOffsetSeconds);
+    if (!Number.isFinite(ms)) return 0;
+    return calculateMoonPhase(new Date(ms));
 }
 
 function getMoonPhase(phase) {
@@ -2108,6 +2123,7 @@ var JaccuweatherLogic = {
   getWeatherDescription: getWeatherDescription,
   getAlertIconFile: getAlertIconFile,
   calculateMoonPhase: function (ms) { return calculateMoonPhase(asJsDate(ms)); },
+  moonPhaseOnLocalDate: moonPhaseOnLocalDate,
   getMoonPhase: getMoonPhase,
   getMoonIllumination: function (ms) { return getMoonIllumination(asJsDate(ms)); },
   calculateMoonDistance: function (ms, lat, lon) { return calculateMoonDistance(asJsDate(ms), lat, lon); },

@@ -1471,7 +1471,10 @@ struct DerivedForecast {
             guard let noon, noon < pressures.count, let hpa = pressures[noon] else { return 0 }
             return hpa * 0.02953
         }
-        func moonPhase(_ iso: String) -> Double {
+        func moonPhase(on date: String) -> Double {
+            logic.number("moonPhaseOnLocalDate", [date, weather.utcOffset]) ?? 0
+        }
+        func moonPhase(at iso: String) -> Double {
             let ms = logic.number("parseLocationLocalIso", [iso, weather.utcOffset]) ?? 0
             return logic.number("calculateMoonPhase", [ms]) ?? 0
         }
@@ -1530,7 +1533,7 @@ struct DerivedForecast {
                 brightness: draft.radiation / maxDailyRad * 100,
                 pressureInHg: noonPressure(date),
                 niceScore: score,
-                moonPhase: moonPhase(date + "T12:00")
+                moonPhase: moonPhase(on: date)
             )
         }
 
@@ -1577,7 +1580,7 @@ struct DerivedForecast {
                 radiation: radiation.indices.contains(index) ? radiation[index] : nil,
                 brightness: hourRadiation[offset] / maxHourRad * 100,
                 niceScore: niceByDate[date] ?? 0,
-                moonPhase: moonPhase(stamp),
+                moonPhase: moonPhase(at: stamp),
                 iconFile: logic.weatherIconFile(code: code.map { Int($0) }, isDay: isDay)
             ))
         }
