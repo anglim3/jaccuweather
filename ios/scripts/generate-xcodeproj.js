@@ -8,7 +8,7 @@ function hid(name) {
 }
 
 // Single source of truth for the marketing version on every target.
-const marketingVersion = '0.5.3';
+const marketingVersion = '0.6';
 
 const root = path.resolve(__dirname, '..');
 const appDir = path.join(root, 'Jaccuweather');
@@ -318,7 +318,7 @@ const widgetGroupChildren = [
 
 const signing = `CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = "";`;
 
 const pbxproj = `// !$*UTF8*$!

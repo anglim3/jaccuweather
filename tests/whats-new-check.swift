@@ -55,6 +55,16 @@ struct WhatsNewCheck {
         check(!store.shouldPresentOnLaunch(), "second 0.5.3 launch should not present")
         check(d.string(forKey: WhatsNewStore.lastSeenKey) == "0.5.3", "record should write 0.5.3")
 
+        // New marketing version 0.6, last-seen already 0.5.3.
+        d = fresh()
+        d.set("0.5.3", forKey: WhatsNewStore.lastSeenKey)
+        store = WhatsNewStore(defaults: d, currentVersion: "0.6")
+        check(store.shouldPresentOnLaunch(), "0.5.3 users should see 0.6 once")
+        check(d.string(forKey: WhatsNewStore.lastSeenKey) == "0.5.3", "0.6 check must not record")
+        store.recordCurrentVersion()
+        check(!store.shouldPresentOnLaunch(), "second 0.6 launch should not present")
+        check(d.string(forKey: WhatsNewStore.lastSeenKey) == "0.6", "record should write 0.6")
+
         // No last-seen key, but prior-use data from 0.4: treat as an upgrade and show.
         d = fresh()
         d.set(Data([1, 2, 3]), forKey: "jaccuweather.placePreference.v1")
@@ -87,7 +97,19 @@ struct WhatsNewCheck {
         check(notes053[1].text == "Large Home Screen widget", "0.5.3 should mention the large widget")
         check(notes053[2].text == "Weather still loads if the ensemble forecast is slow or unavailable", "0.5.3 should mention loading without the ensemble")
         store = WhatsNewStore(defaults: d, currentVersion: "0.5.3")
-        check(store.notes == notes053, "store notes should match the current version catalog")
+        check(store.notes == notes053, "0.5.3 store notes should match the 0.5.3 catalog")
+        let notes06 = WhatsNewCatalog.notes(for: "0.6")
+        check(notes06.count == 8, "0.6 should have eight notes")
+        check(notes06[0].text == "14-day forecast includes wind gusts", "0.6 should mention 14-day wind gusts")
+        check(notes06[1].text == "Moon phase matches the place's local date", "0.6 should mention moon phase")
+        check(notes06[2].text == "Swipe from the screen edge to change pages", "0.6 should mention edge swipe")
+        check(notes06[3].text == "Forecast graphs stay the same size, with a centered scrub chip", "0.6 should mention graph layout")
+        check(notes06[4].text == "Nice Weather score is a number out of 10", "0.6 should mention the Nice Weather score")
+        check(notes06[5].text == "Humidity drop is easier to read", "0.6 should mention the humidity drop")
+        check(notes06[6].text == "Health hides an empty pollen card", "0.6 should mention the empty pollen card")
+        check(notes06[7].text == "Toolbar icon shows the current Dark or Light mode", "0.6 should mention the toolbar appearance icon")
+        store = WhatsNewStore(defaults: d, currentVersion: "0.6")
+        check(store.notes == notes06, "store notes should match the current version catalog")
         check(WhatsNewCatalog.notes(for: "9.9.9").isEmpty, "unknown version should be empty")
 
         print("ok")

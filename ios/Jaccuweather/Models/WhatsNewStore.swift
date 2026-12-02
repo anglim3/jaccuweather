@@ -24,6 +24,16 @@ enum WhatsNewCatalog {
             WhatsNewItem(icon: "partly-cloudy-day", folder: "weather", text: "Widgets match the app and stay up to date with Apple Weather"),
             WhatsNewItem(icon: "mostly-clear-day", folder: "weather", text: "Large Home Screen widget"),
             WhatsNewItem(icon: "overcast-day", folder: "weather", text: "Weather still loads if the ensemble forecast is slow or unavailable")
+        ],
+        "0.6": [
+            WhatsNewItem(icon: "wind", folder: "cards", text: "14-day forecast includes wind gusts"),
+            WhatsNewItem(icon: "clear-night", folder: "weather", text: "Moon phase matches the place's local date"),
+            WhatsNewItem(icon: "sunrise", folder: "cards", text: "Swipe from the screen edge to change pages"),
+            WhatsNewItem(icon: "partly-cloudy-day", folder: "weather", text: "Forecast graphs stay the same size, with a centered scrub chip"),
+            WhatsNewItem(icon: "clear-day", folder: "weather", text: "Nice Weather score is a number out of 10"),
+            WhatsNewItem(icon: "humidity", folder: "cards", text: "Humidity drop is easier to read"),
+            WhatsNewItem(icon: "pollen", folder: "cards", text: "Health hides an empty pollen card"),
+            WhatsNewItem(icon: "starry-night", folder: "cards", text: "Toolbar icon shows the current Dark or Light mode")
         ]
     ]
 
@@ -58,7 +68,7 @@ struct WhatsNewStore {
 
     /// Version string the app reports at runtime.
     static var bundleVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.3"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6"
     }
 
     var lastSeenVersion: String? {
