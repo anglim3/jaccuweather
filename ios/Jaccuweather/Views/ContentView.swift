@@ -150,7 +150,7 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button { model.toggleAppearance() } label: {
-                Image(systemName: model.appearance == .light ? "moon.fill" : "sun.max.fill")
+                Image(systemName: model.appearance == .light ? "sun.max.fill" : "moon.fill")
             }
             .accessibilityLabel("Toggle dark/light mode")
             .accessibilityIdentifier("appearance-toggle")
