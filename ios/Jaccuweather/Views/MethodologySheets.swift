@@ -60,9 +60,22 @@ struct MethodologySheet: View {
                     }
                 case .nice:
                     let nice = HealthScores.niceWeather(from: weather)
-                    Text(nice.score.map { "\($0)/10" } ?? "—")
-                        .font(.system(size: 34, weight: .bold))
-                        .foregroundStyle(JWTone.color(forLabel: nice.label))
+                    if let score = nice.score {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("\(score)")
+                                .font(.system(size: 34, weight: .bold))
+                                .foregroundStyle(JWTone.color(forLabel: nice.label))
+                            Text("out of 10")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(theme.muted)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(HealthScores.niceScoreText(score))
+                    } else {
+                        Text("—")
+                            .font(.system(size: 34, weight: .bold))
+                            .foregroundStyle(JWTone.color(forLabel: nice.label))
+                    }
                     Text(nice.label)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(JWTone.color(forLabel: nice.label))

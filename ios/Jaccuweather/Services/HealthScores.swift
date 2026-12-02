@@ -5,24 +5,30 @@ struct CachedHealth: Equatable {
     var sinusDetail: String
     var allergyLabel: String
     var allergyDetail: String
-    var niceLine: String
+    var niceScore: Int?
+    var niceLabel: String
 
     static func make(weather: WeatherBundle, pollen: JSONMap?) -> CachedHealth {
         let sinus = HealthScores.sinus(from: weather)
         let allergy = HealthScores.allergy(pollen: pollen, weather: weather)
         let nice = HealthScores.niceWeather(from: weather)
-        let niceLine = nice.score.map { "\($0)/10 \(nice.label)" } ?? "—"
         return CachedHealth(
             sinusLabel: sinus.label,
             sinusDetail: sinus.detail,
             allergyLabel: allergy.label,
             allergyDetail: allergy.detail,
-            niceLine: niceLine
+            niceScore: nice.score,
+            niceLabel: nice.score == nil ? "" : nice.label
         )
     }
 }
 
 enum HealthScores {
+    static func niceScoreText(_ score: Int?) -> String {
+        guard let score else { return "—" }
+        return "\(score) out of 10"
+    }
+
     static func sinus(from weather: WeatherBundle) -> (label: String, detail: String, score: Int?) {
         let daily = weather.daily
         let today = weather.todayIndex
