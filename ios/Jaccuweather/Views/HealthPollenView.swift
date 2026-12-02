@@ -39,7 +39,7 @@ struct HealthPollenView: View {
 
     private func todayCard(_ weather: WeatherBundle) -> some View {
         let health = model.health
-        let nice = niceParts(health?.niceLine ?? "—")
+        let nice = niceDisplay(health)
         return WeatherCard(title: "Today", titleStyle: .section) {
             VStack(alignment: .leading, spacing: 0) {
                 if let aqi = USAQIDisplay.from(current: model.pollen?.map("current")) {
@@ -305,10 +305,8 @@ struct HealthPollenView: View {
         }
     }
 
-    private func niceParts(_ line: String) -> (score: String, label: String) {
-        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-        if parts.count == 2, parts[0].contains("/") { return (parts[0], parts[1]) }
-        return (line, "")
+    private func niceDisplay(_ health: CachedHealth?) -> (score: String, label: String) {
+        (HealthScores.niceScoreText(health?.niceScore), health?.niceLabel ?? "")
     }
 
     private func tone(_ label: String) -> Color {
