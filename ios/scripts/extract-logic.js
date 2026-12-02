@@ -65,6 +65,16 @@ function asJsDate(value) {
   return Number.isFinite(parsed.getTime()) ? parsed : new Date();
 }
 
+// Phase for a place's calendar day, sampled at local noon. UTC midnight of a
+// YYYY-MM-DD string is the previous evening in the Americas.
+function moonPhaseOnLocalDate(dateString, utcOffsetSeconds) {
+  const day = String(dateString || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return 0;
+  const ms = parseLocationLocalIso(day + 'T12:00', utcOffsetSeconds);
+  if (!Number.isFinite(ms)) return 0;
+  return calculateMoonPhase(new Date(ms));
+}
+
 // Same WMO → background class as setTheme() in public/app.js. Light appearance
 // paints this class; dark appearance ignores it and keeps the static blue.
 var WMO_SKY_THEMES = {
@@ -177,6 +187,14 @@ function attachNativeWindAndCloud(raw, n) {
     const avg = aggregateMemberHours(ensembleMemberSeries(hourly, name), len, averageEnsembleValues);
     if (avg) n.hourly[name] = roundSeries(avg, 1);
   }
+  if (!n.daily) return;
+  const dayLen = Array.isArray(n.daily.time) ? n.daily.time.length : 0;
+  const dayGusts = aggregateMemberHours(
+    ensembleMemberSeries(raw && raw.daily, 'wind_gusts_10m_max'),
+    dayLen,
+    averageEnsembleValues
+  );
+  if (dayGusts) n.daily.wind_gusts_10m_max = roundSeries(dayGusts, 1);
 }
 
 function normalizeEnsembleForNative(raw, lat, lon) {
@@ -297,6 +315,7 @@ var JaccuweatherLogic = {
   getWeatherDescription: getWeatherDescription,
   getAlertIconFile: getAlertIconFile,
   calculateMoonPhase: function (ms) { return calculateMoonPhase(asJsDate(ms)); },
+  moonPhaseOnLocalDate: moonPhaseOnLocalDate,
   getMoonPhase: getMoonPhase,
   getMoonIllumination: function (ms) { return getMoonIllumination(asJsDate(ms)); },
   calculateMoonDistance: function (ms, lat, lon) { return calculateMoonDistance(asJsDate(ms), lat, lon); },

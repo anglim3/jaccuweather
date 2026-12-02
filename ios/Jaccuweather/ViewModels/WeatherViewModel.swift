@@ -124,7 +124,7 @@ struct DayRow: Identifiable, Equatable {
     let sunsetClock: String
     let iconFile: String
     let snowSum: Double
-    let gust: Double
+    let gust: Double?
     let humidityAvg: Double
     let cloudLowAvg: Double
     let cloudMidAvg: Double
@@ -750,7 +750,7 @@ final class WeatherViewModel {
             if holdingLastKnown {
                 statusNote = "Location access is off. Showing the last place used on this phone."
             } else {
-                statusNote = pollen == nil ? "Pollen request failed. Blank keys still use Open-Meteo when that call succeeds." : nil
+                statusNote = nil
             }
         } catch {
             // Only the required core forecast throws out of ForecastWork.load.
@@ -1471,7 +1471,10 @@ struct DerivedForecast {
             guard let noon, noon < pressures.count, let hpa = pressures[noon] else { return 0 }
             return hpa * 0.02953
         }
-        func moonPhase(_ iso: String) -> Double {
+        func moonPhase(on date: String) -> Double {
+            logic.number("moonPhaseOnLocalDate", [date, weather.utcOffset]) ?? 0
+        }
+        func moonPhase(at iso: String) -> Double {
             let ms = logic.number("parseLocationLocalIso", [iso, weather.utcOffset]) ?? 0
             return logic.number("calculateMoonPhase", [ms]) ?? 0
         }
@@ -1522,7 +1525,7 @@ struct DerivedForecast {
                 sunsetClock: clock(sunset),
                 iconFile: logic.weatherIconFile(code: code.map { Int($0) }, isDay: true, precipProbability: chance),
                 snowSum: (daySnow.indices.contains(index) ? daySnow[index] : nil) ?? 0,
-                gust: (dayGust.indices.contains(index) ? dayGust[index] : nil) ?? 0,
+                gust: dayGust.indices.contains(index) ? dayGust[index] : nil,
                 humidityAvg: average("relative_humidity_2m", date),
                 cloudLowAvg: average("cloud_cover_low", date),
                 cloudMidAvg: average("cloud_cover_mid", date),
@@ -1530,7 +1533,7 @@ struct DerivedForecast {
                 brightness: draft.radiation / maxDailyRad * 100,
                 pressureInHg: noonPressure(date),
                 niceScore: score,
-                moonPhase: moonPhase(date + "T12:00")
+                moonPhase: moonPhase(on: date)
             )
         }
 
@@ -1577,7 +1580,7 @@ struct DerivedForecast {
                 radiation: radiation.indices.contains(index) ? radiation[index] : nil,
                 brightness: hourRadiation[offset] / maxHourRad * 100,
                 niceScore: niceByDate[date] ?? 0,
-                moonPhase: moonPhase(stamp),
+                moonPhase: moonPhase(at: stamp),
                 iconFile: logic.weatherIconFile(code: code.map { Int($0) }, isDay: isDay)
             ))
         }

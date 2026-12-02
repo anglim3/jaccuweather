@@ -311,7 +311,11 @@ struct ForecastView: View {
     private func windChart(_ samples: [WindSample], hourly: Bool, selection: Binding<Date?>, readout: String?) -> some View {
         let axes = ForecastDates.unique(samples.map(\.axis))
         let selected = selection.wrappedValue.flatMap { axis in samples.first { $0.axis == axis } }
-        let span = chartDomain(samples.flatMap { [$0.speed, $0.gust] }, includeZero: true)
+        let span = chartDomain(samples.flatMap { sample in
+            var values = [sample.speed]
+            if let gust = sample.gust { values.append(gust) }
+            return values
+        }, includeZero: true)
         return fittedChart(readout: readout, legend: [("Speed", JWChart.wind), ("Gust", JWChart.orange)]) {
             Chart {
             ForEach(samples) { sample in
@@ -326,10 +330,14 @@ struct ForecastView: View {
                     .foregroundStyle(by: .value("series", "Speed"))
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
-                LineMark(x: .value("t", sample.axis), y: .value("mph", sample.gust))
-                    .foregroundStyle(by: .value("series", "Gust"))
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+            }
+            ForEach(samples) { sample in
+                if let gust = sample.gust {
+                    LineMark(x: .value("t", sample.axis), y: .value("mph", gust))
+                        .foregroundStyle(by: .value("series", "Gust"))
+                        .interpolationMethod(.monotone)
+                        .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+                }
             }
             if let selected {
                 RuleMark(x: .value("t", selected.axis))
@@ -338,9 +346,11 @@ struct ForecastView: View {
                 PointMark(x: .value("t", selected.axis), y: .value("mph", selected.speed))
                     .foregroundStyle(theme.gold)
                     .symbolSize(ForecastLayout.chartPointSize)
-                PointMark(x: .value("t", selected.axis), y: .value("mph", selected.gust))
-                    .foregroundStyle(theme.gold)
-                    .symbolSize(ForecastLayout.chartPointSize)
+                if let gust = selected.gust {
+                    PointMark(x: .value("t", selected.axis), y: .value("mph", gust))
+                        .foregroundStyle(theme.gold)
+                        .symbolSize(ForecastLayout.chartPointSize)
+                }
             }
         }
         .chartYScale(domain: span)
@@ -1273,7 +1283,7 @@ struct WindSample: Identifiable {
     let id: String
     let axis: Date
     let speed: Double
-    let gust: Double
+    let gust: Double?
 }
 
 struct RangeSample: Identifiable {

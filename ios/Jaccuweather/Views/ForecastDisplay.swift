@@ -119,9 +119,9 @@ enum ForecastDisplay {
         return amountText
     }
 
-    static func windDetail(speed: Double?, gust: Double) -> String {
+    static func windDetail(speed: Double?, gust: Double?) -> String {
         let speedText = milesPerHour(speed)
-        guard gust.isFinite, gust >= 1 else { return speedText }
+        guard let gust, gust.isFinite, gust >= 1 else { return speedText }
         return "\(speedText) · gust \(Int(gust.rounded()))"
     }
 

@@ -2703,16 +2703,16 @@ function getWeatherDescription(code) {
 }
 
 function calculateMoonPhase(date) {
-    // Calculate days since known new moon (January 6, 2000 18:14 UTC)
-    const knownNewMoon = new Date('2000-01-06T18:14:00Z');
-    const daysSinceNewMoon = (date - knownNewMoon) / (1000 * 60 * 60 * 24);
-
-    // Moon cycle is approximately 29.53058867 days
-    const moonCycle = 29.53058867;
-    const phase = (daysSinceNewMoon % moonCycle) / moonCycle;
-
-    // Ensure phase is between 0 and 1
-    return phase < 0 ? phase + 1 : phase;
+    // SunCalc phase (Meeus). A mean month from 2000-01-06 drifts by about a day.
+    // 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter. Same at every latitude.
+    const when = date instanceof Date ? date : new Date(date);
+    const illum = (typeof SunCalc !== 'undefined') ? SunCalc.getMoonIllumination(when) : null;
+    let phase = illum && Number.isFinite(illum.phase) ? illum.phase : 0;
+    phase = phase % 1;
+    if (phase < 0) phase += 1;
+    // Callers pass the instant for the place: now, or local noon of a calendar day.
+    // A YYYY-MM-DD parsed as UTC midnight is the previous evening in the Americas.
+    return phase;
 }
 
 function getMoonPhase(phase) {
@@ -4573,7 +4573,7 @@ function openDailyModal(data) {
         const uvMaxRaw = data.daily.uv_index_max ? data.daily.uv_index_max[dayIndex] : null;
         dailyUv.push(uvMaxRaw !== null && uvMaxRaw !== undefined ? Math.round(uvMaxRaw * 10) / 10 : maxHourlyUvForDateString(data.hourly, data.daily.time[dayIndex]));
         precipProb.push(data.daily.precipitation_probability_max ? data.daily.precipitation_probability_max[dayIndex] : 0);
-        moonPhases.push(calculateMoonPhase(day));
+        moonPhases.push(calculateMoonPhase(new Date(parseLocationLocalIso(data.daily.time[dayIndex] + 'T12:00', data.utc_offset_seconds || 0))));
         const dayAvg = calculateDailyAveragesForDateString(data.hourly, data.daily.time[dayIndex]);
         niceWeatherScores.push(calculateNiceWeatherIndex(data, dayAvg, dayIndex));
 
@@ -4907,7 +4907,7 @@ function openDailyModal(data) {
     for (let i = 0; i < Math.min(14, data.daily.time.length - 2); i++) {
         const dayIndex = i + 2; // Skip past days
         const day = parseDateString(data.daily.time[dayIndex]);
-        const moonPhaseValue = calculateMoonPhase(day);
+        const moonPhaseValue = calculateMoonPhase(new Date(parseLocationLocalIso(data.daily.time[dayIndex] + 'T12:00', data.utc_offset_seconds || 0)));
         const moonPhase = getMoonPhase(moonPhaseValue);
         const detailItem = document.createElement('div');
         detailItem.className = 'forecast-chip rounded-lg p-4 backdrop-blur-sm';

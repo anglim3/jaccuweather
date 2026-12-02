@@ -74,6 +74,7 @@ func run() {
     check(ForecastDisplay.rainDetail(chance: 0, amount: 0) == "0 in", "a dry detail omits a zero chance")
     check(ForecastDisplay.rainDetail(chance: 48, amount: 0.07) == "0.07 in · 48%", "rain detail keeps amount and chance")
     check(ForecastDisplay.windDetail(speed: 13, gust: 0) == "13 mph", "a zero gust stays off the wind line")
+    check(ForecastDisplay.windDetail(speed: 13, gust: nil) == "13 mph", "a missing gust stays off the wind line")
     check(ForecastDisplay.windDetail(speed: 13, gust: 18) == "13 mph · gust 18", "a real gust stays reachable")
     check(ForecastDisplay.temperaturePair(59, 47) == "59° / 47°", "feels-like pair")
 
