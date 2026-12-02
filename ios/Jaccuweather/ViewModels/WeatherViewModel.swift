@@ -750,7 +750,7 @@ final class WeatherViewModel {
             if holdingLastKnown {
                 statusNote = "Location access is off. Showing the last place used on this phone."
             } else {
-                statusNote = pollen == nil ? "Pollen request failed. Blank keys still use Open-Meteo when that call succeeds." : nil
+                statusNote = nil
             }
         } catch {
             // Only the required core forecast throws out of ForecastWork.load.

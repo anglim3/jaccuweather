@@ -18,7 +18,9 @@ struct HealthPollenView: View {
                 // the Health card stays offscreen at the current scroll offset.
                 VStack(alignment: .leading, spacing: JWMetrics.sectionGap) {
                     todayCard(weather)
-                    pollenCard
+                    if let pollen = model.pollen, pollenHasReading(pollen) {
+                        pollenCard(pollen)
+                    }
                 }
             } else if let message = model.errorMessage, !message.isEmpty {
                 Text(message)
@@ -59,18 +61,22 @@ struct HealthPollenView: View {
                 }
                 .buttonStyle(.plain)
                 hairline
-                NavigationLink {
-                    MethodologySheet(kind: .allergy, weather: weather, pollen: model.pollen)
-                } label: {
-                    scoreRow(
-                        title: "Allergy",
-                        icon: "pollen",
-                        value: health?.allergyLabel ?? "—",
-                        detail: allergyDetail(health),
-                        tint: tone(health?.allergyLabel ?? "")
-                    )
+                if pollenUnavailable {
+                    pollenNote
+                } else {
+                    NavigationLink {
+                        MethodologySheet(kind: .allergy, weather: weather, pollen: model.pollen)
+                    } label: {
+                        scoreRow(
+                            title: "Allergy",
+                            icon: "pollen",
+                            value: health?.allergyLabel ?? "—",
+                            detail: allergyDetail(health),
+                            tint: tone(health?.allergyLabel ?? "")
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
                 hairline
                 NavigationLink {
                     MethodologySheet(kind: .nice, weather: weather, pollen: model.pollen)
@@ -88,41 +94,42 @@ struct HealthPollenView: View {
         }
     }
 
-    private var pollenCard: some View {
-        WeatherCard(title: "Pollen", titleStyle: .section) {
-            if let pollen = model.pollen {
-                let current = pollen.map("current")
-                let categories = currentCategories(current, pollen: pollen)
-                let days = LogicEngine.shared.pollenForecastDays(pollen)
-                let dayWords = days.flatMap(dayLabels)
-                let reported = PollenReading.worstLabel(categories.map(\.label) + dayWords) != nil
-                if reported {
-                    reportedPollen(categories, days: days, pollen: pollen)
-                } else {
-                    unreportedPollen(pollen)
-                }
-            } else if model.pollenPending {
-                PollenRowsSkeleton()
-            } else {
-                Text("Pollen is unavailable for this place right now.")
-                    .font(.body)
-                    .foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("pollen-unavailable")
-            }
-        }
+    /// A measured level, including a reported zero ("None"). Missing fields are not a reading.
+    private func pollenHasReading(_ pollen: JSONMap) -> Bool {
+        let categories = currentCategories(pollen.map("current"), pollen: pollen)
+        let days = LogicEngine.shared.pollenForecastDays(pollen)
+        return PollenReading.worstLabel(categories.map(\.label) + days.flatMap(dayLabels)) != nil
     }
 
-    private func unreportedPollen(_ pollen: JSONMap) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Nothing is reported for this place right now.")
-                .font(.body)
+    /// Pollen has finished loading and nothing was reported. The allergy score needs those readings.
+    private var pollenUnavailable: Bool {
+        if model.pollenPending { return false }
+        guard let pollen = model.pollen else { return true }
+        return !pollenHasReading(pollen)
+    }
+
+    /// Same slot as the allergy row, so a missing reading does not leave a blank card.
+    private var pollenNote: some View {
+        HStack(alignment: .center, spacing: 12) {
+            SVGIconView(fileName: "pollen.svg", folder: "cards", pointSize: 22)
+                .frame(width: 28, height: 28)
+            Text("Pollen is unavailable.")
+                .font(.subheadline)
                 .foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("pollen-unreported")
-            Text(sourceCaption(pollen.string("pollen_source")))
-                .font(.caption)
-                .foregroundStyle(theme.muted)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pollen-unavailable")
+        .accessibilityLabel("Pollen is unavailable.")
+    }
+
+    private func pollenCard(_ pollen: JSONMap) -> some View {
+        let categories = currentCategories(pollen.map("current"), pollen: pollen)
+        let days = LogicEngine.shared.pollenForecastDays(pollen)
+        return WeatherCard(title: "Pollen", titleStyle: .section) {
+            reportedPollen(categories, days: days, pollen: pollen)
         }
     }
 
