@@ -111,10 +111,10 @@ private struct TabEdgeSwipeInstaller: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: Installer, context: Context) {
-        controller.tab = tab
+        controller.targetTab = tab
         controller.onSelect = { [weak controller] newTab in
             guard let controller, newTab != tab else { return }
-            controller.tab = newTab
+            controller.targetTab = newTab
             tab = newTab
         }
         controller.installIfNeeded()
@@ -130,7 +130,7 @@ private final class TabEdgePan: UIScreenEdgePanGestureRecognizer {
 }
 
 private final class Installer: UIViewController, UIGestureRecognizerDelegate {
-    var tab = 0
+    var targetTab = 0
     var onSelect: (Int) -> Void = { _ in }
     private var pans: [TabEdgePan] = []
     private var retryQueued = false
@@ -182,7 +182,7 @@ private final class Installer: UIViewController, UIGestureRecognizerDelegate {
         // stays with the vertical scroll, the hourly strip, or the chart.
         guard inEdgeBand(point, physicalLeft: edge.physicalLeft, in: host) else { return false }
         let side = currentSide(edge, in: host)
-        return TabEdgeSwipe.canBegin(page: tab, side: side, navigationDepth: navigationDepth(of: touch.view))
+        return TabEdgeSwipe.canBegin(page: targetTab, side: side, navigationDepth: navigationDepth(of: touch.view))
     }
 
     func gestureRecognizer(
@@ -205,7 +205,7 @@ private final class Installer: UIViewController, UIGestureRecognizerDelegate {
         let point = pan.location(in: host)
         guard inEdgeBand(point, physicalLeft: edge.physicalLeft, in: host) else { return false }
         let side = currentSide(edge, in: host)
-        return TabEdgeSwipe.canBegin(page: tab, side: side, navigationDepth: navigationDepth(of: pan.view))
+        return TabEdgeSwipe.canBegin(page: targetTab, side: side, navigationDepth: navigationDepth(of: pan.view))
     }
 
     func gestureRecognizer(
@@ -225,7 +225,7 @@ private final class Installer: UIViewController, UIGestureRecognizerDelegate {
         let translation = gesture.translation(in: host).x
         let velocity = gesture.velocity(in: host).x
         guard let next = TabEdgeSwipe.destination(
-            from: tab,
+            from: targetTab,
             side: side,
             translationX: Double(translation),
             velocityX: Double(velocity),
@@ -280,7 +280,7 @@ private final class Installer: UIViewController, UIGestureRecognizerDelegate {
     private func eligible(_ edge: TabEdgePan, at point: CGPoint, in host: UIView) -> Bool {
         let side = currentSide(edge, in: host)
         let hitView = host.bounds.contains(point) ? host.hitTest(point, with: nil) : nil
-        guard TabEdgeSwipe.canBegin(page: tab, side: side, navigationDepth: navigationDepth(of: hitView ?? host)) else {
+        guard TabEdgeSwipe.canBegin(page: targetTab, side: side, navigationDepth: navigationDepth(of: hitView ?? host)) else {
             return false
         }
         let probe = TabEdgeSwipe.Probe(
