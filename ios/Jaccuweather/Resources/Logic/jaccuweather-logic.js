@@ -1980,6 +1980,14 @@ function attachNativeWindAndCloud(raw, n) {
     const avg = aggregateMemberHours(ensembleMemberSeries(hourly, name), len, averageEnsembleValues);
     if (avg) n.hourly[name] = roundSeries(avg, 1);
   }
+  if (!n.daily) return;
+  const dayLen = Array.isArray(n.daily.time) ? n.daily.time.length : 0;
+  const dayGusts = aggregateMemberHours(
+    ensembleMemberSeries(raw && raw.daily, 'wind_gusts_10m_max'),
+    dayLen,
+    averageEnsembleValues
+  );
+  if (dayGusts) n.daily.wind_gusts_10m_max = roundSeries(dayGusts, 1);
 }
 
 function normalizeEnsembleForNative(raw, lat, lon) {
