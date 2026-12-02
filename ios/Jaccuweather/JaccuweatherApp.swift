@@ -28,6 +28,8 @@ enum LaunchArgs {
     static var ensembleHang: Bool { value("ensemble") == "hang" }
     /// Opens the first day row so a debug launch can show the tucked detail.
     static var expandsForecastDetail: Bool { value("forecastDetail") == "1" }
+    /// Selects an hour on the forecast chart so a launch can show the scrubbed strip.
+    static var scrubHour: Int? { value("scrubHour").flatMap(Int.init) }
     #else
     static var alertSample: Bool { false }
     static var precipSample: Bool { false }
@@ -38,6 +40,7 @@ enum LaunchArgs {
     static var ensembleFail: Bool { false }
     static var ensembleHang: Bool { false }
     static var expandsForecastDetail: Bool { false }
+    static var scrubHour: Int? { nil }
     #endif
 
     static func value(_ name: String) -> String? {
