@@ -184,9 +184,23 @@ enum ForecastDisplay {
         return String(format: "%d:%02d %@", hour12, minute, suffix)
     }
 
+    private static let weekdayLock = NSLock()
+    private static var weekdayMemo: [String: String] = [:]
+
+    /// Memoized per "yyyy-MM-dd": hour chips ask for the same few days on every body pass.
     private static func weekday(fromStamp stamp: String) -> String? {
-        guard let date = dayParser.date(from: String(stamp.prefix(10))) else { return nil }
-        return weekdayName(date, calendar: utcCalendar)
+        let day = String(stamp.prefix(10))
+        weekdayLock.lock()
+        let cached = weekdayMemo[day]
+        weekdayLock.unlock()
+        if let cached { return cached }
+        guard let date = dayParser.date(from: day) else { return nil }
+        let name = weekdayName(date, calendar: utcCalendar)
+        weekdayLock.lock()
+        if weekdayMemo.count > 512 { weekdayMemo.removeAll(keepingCapacity: true) }
+        weekdayMemo[day] = name
+        weekdayLock.unlock()
+        return name
     }
 
     private static func weekdayName(_ date: Date, calendar: Calendar) -> String {
