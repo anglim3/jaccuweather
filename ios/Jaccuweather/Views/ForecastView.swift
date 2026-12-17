@@ -739,37 +739,34 @@ private struct HourlyStrip: View {
     @State private var ignoreStripUntil = Date.distantPast
     @State private var stripOwnsSelection = false
     @State private var userMovedStrip = false
+    /// Parsed once per strip, index-aligned with `rows`.
+    private let hourDates: [Date]
 
-    private var hourDates: [Date] { rows.map { ForecastDates.hour($0.time) } }
-
-    private var selectedIndex: Int? {
-        guard let selection else { return nil }
-        return ForecastStripSync.nearestIndex(to: selection, dates: hourDates)
+    init(rows: [HourRow], mode: String, theme: JWPalette, selection: Binding<Date?>) {
+        self.rows = rows
+        self.mode = mode
+        self.theme = theme
+        self._selection = selection
+        self.hourDates = rows.map { ForecastDates.hour($0.time) }
     }
 
     var body: some View {
+        let selectedIndex = selection.flatMap { ForecastStripSync.nearestIndex(to: $0, dates: hourDates) }
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: ForecastLayout.rowSpacing) {
+                LazyHStack(alignment: .top, spacing: ForecastLayout.rowSpacing) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         let previous = index > 0 ? rows[index - 1] : nil
                         let selected = selectedIndex == index
                         chip(row, previous: previous, emphasized: selected || (selectedIndex == nil && index == 0), selected: selected)
                             .id(row.id)
-                            .background {
-                                GeometryReader { geo in
-                                    Color.clear.preference(
-                                        key: StripChipCenter.self,
-                                        value: [row.id: geo.frame(in: .named("hourlyStrip")).midX]
-                                    )
-                                }
-                            }
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, ForecastStripSync.sideInset(viewport: viewport, chip: tileWidth))
                 .padding(.vertical, ForecastLayout.spacingXXS)
             }
-            .coordinateSpace(name: "hourlyStrip")
+            .scrollPosition(id: $centeredID, anchor: .center)
             .background {
                 GeometryReader { geo in
                     Color.clear
@@ -785,14 +782,10 @@ private struct HourlyStrip: View {
                         }
                     }
             )
-            .onPreferenceChange(StripChipCenter.self) { centers in
-                guard userMovedStrip, Date() >= ignoreStripUntil, viewport > 0, !centers.isEmpty else { return }
-                let mid = viewport / 2
-                guard let nearest = centers.min(by: { abs($0.value - mid) < abs($1.value - mid) }) else { return }
-                guard centeredID != nearest.key else { return }
-                centeredID = nearest.key
-                guard let row = rows.first(where: { $0.id == nearest.key }) else { return }
-                let axis = ForecastDates.hour(row.time)
+            .onChange(of: centeredID) { _, id in
+                guard userMovedStrip, Date() >= ignoreStripUntil, viewport > 0, let id,
+                      let index = rows.firstIndex(where: { $0.id == id }), hourDates.indices.contains(index) else { return }
+                let axis = hourDates[index]
                 guard selection.map({ abs($0.timeIntervalSince(axis)) > 30 }) ?? true else { return }
                 stripOwnsSelection = true
                 selection = axis
@@ -815,7 +808,6 @@ private struct HourlyStrip: View {
     private func center(_ date: Date?, with proxy: ScrollViewProxy) {
         guard let date, let index = ForecastStripSync.nearestIndex(to: date, dates: hourDates) else { return }
         let id = rows[index].id
-        centeredID = id
         ignoreStripUntil = Date().addingTimeInterval(0.45)
         proxy.scrollTo(id, anchor: .center)
         DispatchQueue.main.async {
@@ -957,14 +949,6 @@ private struct HourlyStrip: View {
     }
 }
 
-private struct StripChipCenter: PreferenceKey {
-    static var defaultValue: [Int: CGFloat] = [:]
-
-    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
 private struct DailyDetailList: View, Equatable {
     let days: [DayRow]
     let theme: JWPalette
@@ -981,11 +965,12 @@ private struct DailyDetailList: View, Equatable {
 
     var body: some View {
         VStack(spacing: ForecastLayout.rowSpacing) {
+            let span = temperatureSpan
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                 if index > 0, index.isMultiple(of: 7) {
                     weekSeparator(index / 7 + 1)
                 }
-                dayCard(day)
+                dayCard(day, span: span)
             }
         }
         .onChange(of: days.map(\.id), initial: true) { _, ids in
@@ -1015,9 +1000,8 @@ private struct DailyDetailList: View, Equatable {
         .accessibilityElement(children: .combine)
     }
 
-    private func dayCard(_ day: DayRow) -> some View {
+    private func dayCard(_ day: DayRow, span: ClosedRange<Double>) -> some View {
         let expanded = expandedID == day.id
-        let span = temperatureSpan
         return VStack(alignment: .leading, spacing: ForecastLayout.tileStackSpacing) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -1325,12 +1309,38 @@ private enum ForecastDates {
         return formatter
     }()
 
+    /// Each distinct trimmed string is parsed once. Bodies and scrub ticks call
+    /// these for every sample, so the formatters stay off the hot path.
+    private final class Memo {
+        private var values: [String: Date] = [:]
+        private let lock = NSLock()
+        private let limit = 4096
+
+        func value(for key: String, parse: (String) -> Date?) -> Date {
+            lock.lock()
+            if let cached = values[key] {
+                lock.unlock()
+                return cached
+            }
+            lock.unlock()
+            let parsed = parse(key) ?? .distantPast
+            lock.lock()
+            if values.count >= limit { values.removeAll(keepingCapacity: true) }
+            values[key] = parsed
+            lock.unlock()
+            return parsed
+        }
+    }
+
+    private static let hourMemo = Memo()
+    private static let dayMemo = Memo()
+
     static func hour(_ iso: String) -> Date {
-        hourParser.date(from: String(iso.prefix(16))) ?? .distantPast
+        hourMemo.value(for: String(iso.prefix(16))) { hourParser.date(from: $0) }
     }
 
     static func day(_ ymd: String) -> Date {
-        dayParser.date(from: String(ymd.prefix(10))) ?? .distantPast
+        dayMemo.value(for: String(ymd.prefix(10))) { dayParser.date(from: $0) }
     }
 
     static func sameHour(_ iso: String, _ date: Date) -> Bool {
