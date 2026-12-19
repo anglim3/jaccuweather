@@ -9,6 +9,7 @@ const sources = [
   'ios/Shared/WatchAtmosphere.swift',
   'ios/JaccuweatherWatch/WatchHourlyPlan.swift',
   'ios/JaccuweatherWatch/WatchDailyPlan.swift',
+  'ios/JaccuweatherWatch/WatchSpoken.swift',
   'ios/JaccuweatherWatchWidgets/WatchComplicationCopy.swift',
   'tests/watch-complication-families-check.swift',
 ];
