@@ -139,36 +139,48 @@ enum LocationHour {
 
     /// Absolute instant for a location-local `yyyy-MM-dd'T'HH:mm` stamp.
     static func absoluteSeconds(localISO: String, utcOffsetSeconds: Int) -> TimeInterval? {
-        if localISO.range(of: #"[zZ]$|[+-]\d{2}:?\d{2}$"#, options: .regularExpression) != nil {
+        let bytes = Array(localISO.utf8)
+        let n = bytes.count
+        if n > 0 && (bytes[n - 1] == 90 || bytes[n - 1] == 122) { // 'Z' or 'z'
             return ISO8601DateFormatter().date(from: localISO)?.timeIntervalSince1970
         }
-        guard let naiveStamp,
-              let match = naiveStamp.firstMatch(in: localISO, range: NSRange(localISO.startIndex..., in: localISO)),
-              let year = integer(localISO, match, 1),
-              let month = integer(localISO, match, 2),
-              let day = integer(localISO, match, 3),
-              let hour = integer(localISO, match, 4),
-              let minute = integer(localISO, match, 5) else { return nil }
-        var parts = DateComponents()
-        parts.calendar = utcCalendar
-        parts.timeZone = TimeZone(secondsFromGMT: 0)
-        parts.year = year
-        parts.month = month
-        parts.day = day
-        parts.hour = hour
-        parts.minute = minute
-        parts.second = integer(localISO, match, 6) ?? 0
-        guard let utc = utcCalendar.date(from: parts) else { return nil }
-        return utc.timeIntervalSince1970 - TimeInterval(utcOffsetSeconds)
+        if n >= 6 {
+            let tail5 = bytes[n - 5]
+            let tail6 = bytes[n - 6]
+            if (tail5 == 43 || tail5 == 45) || (tail6 == 43 || tail6 == 45) {
+                if localISO.range(of: #"[+-]\d{2}:?\d{2}$"#, options: .regularExpression) != nil {
+                    return ISO8601DateFormatter().date(from: localISO)?.timeIntervalSince1970
+                }
+            }
+        }
+        guard n >= 16,
+              bytes[4] == 45, bytes[7] == 45, bytes[10] == 84, bytes[13] == 58,
+              let year = parseDigits(bytes, 0, 4),
+              let month = parseDigits(bytes, 5, 2), (1...12).contains(month),
+              let day = parseDigits(bytes, 8, 2), (1...31).contains(day),
+              let hour = parseDigits(bytes, 11, 2), (0...23).contains(hour),
+              let minute = parseDigits(bytes, 14, 2), (0...59).contains(minute) else { return nil }
+        var second = 0
+        if n >= 19 && bytes[16] == 58, let s = parseDigits(bytes, 17, 2), (0...59).contains(s) {
+            second = s
+        }
+        let y = year - (month <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146097 + doe - 719468
+        let utcSeconds = Double(days) * 86400 + Double(hour) * 3600 + Double(minute) * 60 + Double(second)
+        return utcSeconds - TimeInterval(utcOffsetSeconds)
     }
 
-    private static func integer(_ text: String, _ match: NSTextCheckingResult, _ group: Int) -> Int? {
-        guard group < match.numberOfRanges, let range = Range(match.range(at: group), in: text) else { return nil }
-        return Int(text[range])
+    private static func parseDigits(_ bytes: [UInt8], _ start: Int, _ count: Int) -> Int? {
+        var acc = 0
+        for i in start..<(start + count) {
+            let b = bytes[i]
+            guard b >= 48 && b <= 57 else { return nil }
+            acc = acc * 10 + Int(b - 48)
+        }
+        return acc
     }
-
-    private static let utcCalendar = Calendar(identifier: .gregorian)
-    private static let naiveStamp = try? NSRegularExpression(
-        pattern: #"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?"#
-    )
 }

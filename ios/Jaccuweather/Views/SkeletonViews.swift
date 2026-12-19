@@ -13,35 +13,64 @@ private enum SkeletonStyle {
 
 // MARK: - Shimmer
 
+private struct JWShimmerDateKey: EnvironmentKey {
+    static let defaultValue: Date? = nil
+}
+
+private extension EnvironmentValues {
+    var jwShimmerDate: Date? {
+        get { self[JWShimmerDateKey.self] }
+        set { self[JWShimmerDateKey.self] = newValue }
+    }
+}
+
+private struct JWSkeletonShimmerRoot: ViewModifier {
+    func body(content: Content) -> some View {
+        TimelineView(.animation) { timeline in
+            content.environment(\.jwShimmerDate, timeline.date)
+        }
+    }
+}
+
 /// Slow, low-contrast light sweep clipped to the placeholder. With Reduce
 /// Motion on it becomes a gentle opacity pulse instead.
 private struct JWShimmer: ViewModifier {
     var cornerRadius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jwShimmerDate) private var sharedDate
 
     func body(content: Content) -> some View {
+        if let sharedDate {
+            shimmerBody(content: content, date: sharedDate)
+        } else {
+            TimelineView(.animation) { timeline in
+                shimmerBody(content: content, date: timeline.date)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func shimmerBody(content: Content, date: Date) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            if reduceMotion {
-                let wave = (sin(t * 2 * .pi / SkeletonStyle.pulsePeriod) + 1) / 2
-                content.opacity(0.85 + 0.15 * wave)
-            } else {
-                let phase = t.truncatingRemainder(dividingBy: SkeletonStyle.sweepPeriod) / SkeletonStyle.sweepPeriod
-                content.overlay {
-                    GeometryReader { geo in
-                        let band = max(geo.size.width * 0.6, 24)
-                        LinearGradient(
-                            colors: [.clear, Color.white.opacity(0.13), .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: band)
-                        .offset(x: -band + (geo.size.width + band) * phase)
-                    }
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
+        let t = date.timeIntervalSinceReferenceDate
+        if reduceMotion {
+            let wave = (sin(t * 2 * .pi / SkeletonStyle.pulsePeriod) + 1) / 2
+            content.opacity(0.85 + 0.15 * wave)
+        } else {
+            let phase = t.truncatingRemainder(dividingBy: SkeletonStyle.sweepPeriod) / SkeletonStyle.sweepPeriod
+            content.overlay {
+                GeometryReader { geo in
+                    let band = max(geo.size.width * 0.6, 24)
+                    LinearGradient(
+                        colors: [.clear, Color.white.opacity(0.13), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: band)
+                    .offset(x: -band + (geo.size.width + band) * phase)
                 }
+                .clipShape(shape)
+                .allowsHitTesting(false)
             }
         }
     }
@@ -50,6 +79,10 @@ private struct JWShimmer: ViewModifier {
 extension View {
     func jwShimmer(cornerRadius: CGFloat = 8) -> some View {
         modifier(JWShimmer(cornerRadius: cornerRadius))
+    }
+
+    func jwSkeletonShimmerRoot() -> some View {
+        modifier(JWSkeletonShimmerRoot())
     }
 
     /// Cross-fades between skeleton and content when `loading` flips.
@@ -176,6 +209,7 @@ struct NowHeroSkeleton: View {
                 }
             }
         }
+        .jwSkeletonShimmerRoot()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading weather")
     }
@@ -195,6 +229,7 @@ struct MoonCardSkeleton: View {
                 Spacer(minLength: 0)
             }
         }
+        .jwSkeletonShimmerRoot()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading moon")
     }
@@ -263,6 +298,7 @@ struct HourlyForecastSkeleton: View {
             }
             .scrollDisabled(true)
         }
+        .jwSkeletonShimmerRoot()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading forecast")
     }
@@ -288,6 +324,7 @@ struct DailyForecastSkeleton: View {
                 ForEach(0..<7, id: \.self) { _ in row }
             }
         }
+        .jwSkeletonShimmerRoot()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading forecast")
     }
@@ -369,6 +406,7 @@ struct HealthSkeleton: View {
                 PollenRowsSkeleton()
             }
         }
+        .jwSkeletonShimmerRoot()
     }
 }
 

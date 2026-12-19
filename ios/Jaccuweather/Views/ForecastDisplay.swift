@@ -6,11 +6,13 @@ import Foundation
 enum ForecastDisplay {
     static let hPaToInHg = 0.02953
 
-    static var utcCalendar: Calendar {
+    static let utcCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
         return calendar
-    }
+    }()
+
+    private static let shortWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
     static func temperature(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "—" }
@@ -184,71 +186,139 @@ enum ForecastDisplay {
         return String(format: "%d:%02d %@", hour12, minute, suffix)
     }
 
-    private static let weekdayLock = NSLock()
-    private static var weekdayMemo: [String: String] = [:]
+    /// Fast UTC date parser for `"yyyy-MM-dd'T'HH:mm"` or `"yyyy-MM-dd"` stamps without DateFormatter/locks.
+    static func parseUTCHour(_ iso: String) -> Date? {
+        let bytes = Array(iso.utf8)
+        guard bytes.count >= 16,
+              bytes[4] == 45, bytes[7] == 45, bytes[10] == 84, bytes[13] == 58,
+              let year = parseDigits(bytes, 0, 4),
+              let month = parseDigits(bytes, 5, 2), (1...12).contains(month),
+              let day = parseDigits(bytes, 8, 2), (1...31).contains(day),
+              let hour = parseDigits(bytes, 11, 2), (0...23).contains(hour),
+              let minute = parseDigits(bytes, 14, 2), (0...59).contains(minute) else { return nil }
+        let days = daysFromCivil(year: year, month: month, day: day)
+        let seconds = Double(days) * 86400 + Double(hour) * 3600 + Double(minute) * 60
+        return Date(timeIntervalSince1970: seconds)
+    }
 
-    /// Memoized per "yyyy-MM-dd": hour chips ask for the same few days on every body pass.
+    static func parseUTCDay(_ ymd: String) -> Date? {
+        let bytes = Array(ymd.utf8)
+        guard bytes.count >= 10,
+              bytes[4] == 45, bytes[7] == 45,
+              let year = parseDigits(bytes, 0, 4),
+              let month = parseDigits(bytes, 5, 2), (1...12).contains(month),
+              let day = parseDigits(bytes, 8, 2), (1...31).contains(day) else { return nil }
+        let days = daysFromCivil(year: year, month: month, day: day)
+        return Date(timeIntervalSince1970: Double(days) * 86400)
+    }
+
+    private static func parseDigits(_ bytes: [UInt8], _ start: Int, _ count: Int) -> Int? {
+        var acc = 0
+        for i in start..<(start + count) {
+            let b = bytes[i]
+            guard b >= 48 && b <= 57 else { return nil }
+            acc = acc * 10 + Int(b - 48)
+        }
+        return acc
+    }
+
+    private static func daysFromCivil(year: Int, month: Int, day: Int) -> Int {
+        let y = year - (month <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468
+    }
+
     private static func weekday(fromStamp stamp: String) -> String? {
-        let day = String(stamp.prefix(10))
-        weekdayLock.lock()
-        let cached = weekdayMemo[day]
-        weekdayLock.unlock()
-        if let cached { return cached }
-        guard let date = dayParser.date(from: day) else { return nil }
-        let name = weekdayName(date, calendar: utcCalendar)
-        weekdayLock.lock()
-        if weekdayMemo.count > 512 { weekdayMemo.removeAll(keepingCapacity: true) }
-        weekdayMemo[day] = name
-        weekdayLock.unlock()
-        return name
+        guard let date = parseUTCDay(stamp) else { return nil }
+        return weekdayName(date, calendar: utcCalendar)
     }
 
     private static func weekdayName(_ date: Date, calendar: Calendar) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
-        formatter.timeZone = calendar.timeZone
-        formatter.calendar = calendar
-        formatter.dateFormat = "EEE"
-        return formatter.string(from: date)
+        if calendar.timeZone.secondsFromGMT() == 0 {
+            let days = Int(floor(date.timeIntervalSince1970 / 86400))
+            // 1970-01-01 was Thursday (index 4 in Sun=0..Sat=6).
+            let idx = ((days + 4) % 7 + 7) % 7
+            return shortWeekdays[idx]
+        }
+        let weekday = calendar.component(.weekday, from: date)
+        if (1...7).contains(weekday) {
+            return shortWeekdays[weekday - 1]
+        }
+        return ""
     }
 
     /// "3:05 PM", "3 pm", "12:00 AM" → 24-hour parts.
     private static func twelveHourParts(_ text: String) -> (hour: Int, minute: Int)? {
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = twelveHourClock.firstMatch(in: text, range: range),
-              let hourRange = Range(match.range(at: 1), in: text),
-              let suffixRange = Range(match.range(at: 3), in: text),
-              let hour12 = Int(text[hourRange]), (1...12).contains(hour12) else { return nil }
-        var minute = 0
-        if let minuteRange = Range(match.range(at: 2), in: text) {
-            guard let value = Int(text[minuteRange]), (0..<60).contains(value) else { return nil }
-            minute = value
+        let bytes = Array(text.utf8)
+        let n = bytes.count
+        guard n >= 4 else { return nil }
+        let mByte = bytes[n - 1]
+        let apByte = bytes[n - 2]
+        guard mByte == 77 || mByte == 109 else { return nil } // 'M' or 'm'
+        let isPM: Bool
+        if apByte == 80 || apByte == 112 { isPM = true }       // 'P' or 'p'
+        else if apByte == 65 || apByte == 97 { isPM = false } // 'A' or 'a'
+        else { return nil }
+
+        var idx = n - 2
+        while idx > 0 && (bytes[idx - 1] == 32 || bytes[idx - 1] == 9) { idx -= 1 }
+        guard idx > 0 else { return nil }
+
+        var colonIndex: Int? = nil
+        for i in 0..<idx {
+            if bytes[i] == 58 { // ':'
+                guard colonIndex == nil else { return nil }
+                colonIndex = i
+            } else if bytes[i] < 48 || bytes[i] > 57 {
+                return nil
+            }
         }
-        let isPM = text[suffixRange].lowercased().hasPrefix("p")
+        let hourEnd = colonIndex ?? idx
+        guard hourEnd >= 1 && hourEnd <= 2,
+              let hour12 = parseDigits(bytes, 0, hourEnd),
+              (1...12).contains(hour12) else { return nil }
+        var minute = 0
+        if let colonIndex {
+            guard idx - (colonIndex + 1) == 2,
+                  let parsedMin = parseDigits(bytes, colonIndex + 1, 2),
+                  (0..<60).contains(parsedMin) else { return nil }
+            minute = parsedMin
+        }
         return (hour: hour12 % 12 + (isPM ? 12 : 0), minute: minute)
     }
 
     /// "15:00" or "2026-10-17T15:00" → parts.
     private static func twentyFourHourParts(_ text: String) -> (hour: Int, minute: Int)? {
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = twentyFourHourClock.firstMatch(in: text, range: range),
-              let hourRange = Range(match.range(at: 1), in: text),
-              let minuteRange = Range(match.range(at: 2), in: text),
-              let hour = Int(text[hourRange]), (0..<24).contains(hour),
-              let minute = Int(text[minuteRange]), (0..<60).contains(minute) else { return nil }
+        let bytes = Array(text.utf8)
+        let n = bytes.count
+        var start = 0
+        if let tIndex = bytes.firstIndex(of: 84) { // 'T'
+            start = tIndex + 1
+        }
+        guard start < n else { return nil }
+        var colon = start
+        while colon < n && bytes[colon] >= 48 && bytes[colon] <= 57 { colon += 1 }
+        let hourLen = colon - start
+        guard (1...2).contains(hourLen), colon < n, bytes[colon] == 58 else { return nil }
+        let minStart = colon + 1
+        guard minStart + 2 <= n,
+              let hour = parseDigits(bytes, start, hourLen), (0..<24).contains(hour),
+              let minute = parseDigits(bytes, minStart, 2), (0..<60).contains(minute) else { return nil }
+        let afterMin = minStart + 2
+        if afterMin < n {
+            if bytes[afterMin] == 58 { // ":ss"
+                guard afterMin + 3 <= n, parseDigits(bytes, afterMin + 1, 2) != nil else { return nil }
+                let afterSec = afterMin + 3
+                if afterSec < n && bytes[afterSec] >= 48 && bytes[afterSec] <= 57 { return nil }
+            } else if bytes[afterMin] >= 48 && bytes[afterMin] <= 57 {
+                return nil
+            }
+        }
         return (hour: hour, minute: minute)
     }
-
-    private static let twelveHourClock = try! NSRegularExpression(pattern: #"^(\d{1,2})(?::(\d{2}))?\s*([AaPp][Mm])$"#)
-    private static let twentyFourHourClock = try! NSRegularExpression(pattern: #"(?:^|T)(\d{1,2}):(\d{2})(?::\d{2})?(?:$|[^\d])"#)
-
-    private static let dayParser: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
 }
 
 /// Plot-frame math shared by every forecast chart. A scrub x is mapped into

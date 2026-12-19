@@ -78,6 +78,8 @@ struct HourRow: Identifiable, Equatable {
     let id: Int
     let time: String
     let clock: String
+    let axisDate: Date
+    let compactClock: String
     let code: Int?
     let isDay: Bool
     let temp: Double?
@@ -106,6 +108,7 @@ struct HourRow: Identifiable, Equatable {
 struct DayRow: Identifiable, Equatable {
     let id: Int
     let date: String
+    let axisDate: Date
     let label: String
     let fullLabel: String
     let summary: String
@@ -557,7 +560,6 @@ final class WeatherViewModel {
         favorites.onChange = {
             WatchSessionBridge.shared.favoritesChanged()
         }
-        _ = LogicEngine.shared
         preference = PlaceStore.load()
         followsDeviceLocation = preference.followsDeviceLocation
         if let lat = LaunchArgs.latitude, let lon = LaunchArgs.longitude {
@@ -619,6 +621,7 @@ final class WeatherViewModel {
     }
 
     func bootstrap() async {
+        Task.detached(priority: .utility) { _ = LogicEngine.shared }
         AlertNotificationCoordinator.shared.model = self
         FreezeNotificationCoordinator.shared.model = self
         WindGustNotificationCoordinator.shared.model = self
@@ -685,6 +688,9 @@ final class WeatherViewModel {
                 rememberDevicePlace()
             }
             isLoading = false
+            let tideTask = Task.detached(priority: .userInitiated) { [tideService] in
+                await tideService.load(latitude: lat, longitude: lon, elevation: bundle.elevation)
+            }
             if let lateEnsemble = loaded.lateEnsemble {
                 // The ensemble missed the grace window. Upgrade later without holding up
                 // the rest of this refresh. A late failure keeps the core values.
@@ -744,7 +750,7 @@ final class WeatherViewModel {
             let scored = await Self.healthOffMain(weather: bundle, pollen: shownPollen)
             guard serial == refreshSerial else { return }
             health = scored
-            let tides = await tideService.load(latitude: lat, longitude: lon, elevation: bundle.elevation)
+            let tides = await tideTask.value
             guard serial == refreshSerial else { return }
             self.tides = tides
             if holdingLastKnown {
@@ -845,7 +851,7 @@ final class WeatherViewModel {
             return
         }
         let now = Date().timeIntervalSince1970 * 1000
-        let should = LogicEngine.shared.bool("shouldRefetchStaleForecast", [now, lastFetchMs, staleAfterMs])
+        let should = lastFetchMs > 0 && (now - lastFetchMs) >= staleAfterMs
         if should { await refresh() }
     }
 
@@ -855,7 +861,21 @@ final class WeatherViewModel {
             return
         }
         let now = Date().timeIntervalSince1970 * 1000
-        lastUpdatedLabel = LogicEngine.shared.string("formatLastUpdatedBetween", [now, lastFetchMs]) ?? ""
+        let diffMins = Int(floor(max(0, now - lastFetchMs) / 60000))
+        let next: String
+        if diffMins < 1 {
+            next = "just now"
+        } else if diffMins == 1 {
+            next = "1 minute ago"
+        } else if diffMins < 60 {
+            next = "\(diffMins) minutes ago"
+        } else {
+            let diffHours = diffMins / 60
+            next = diffHours == 1 ? "1 hour ago" : "\(diffHours) hours ago"
+        }
+        if lastUpdatedLabel != next {
+            lastUpdatedLabel = next
+        }
     }
 
     private var shouldReverseGeocode: Bool {
@@ -1405,6 +1425,48 @@ struct DerivedForecast {
     var conditionIcon: String
     var currentUVDetail: String
 
+    private static let dayFormatLock = NSLock()
+    private static let dayParser: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    private static let shortDayOut: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.dateFormat = "EEE MMM d"
+        return f
+    }()
+    private static let fullDayOut: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.dateFormat = "EEEE MMM d"
+        return f
+    }()
+
+    private struct DailyHourlyBucket {
+        var count = 0
+        var tempSum = 0.0
+        var humSum = 0.0
+        var precipSum = 0.0
+        var windMax = 0.0
+        var humValidSum = 0.0
+        var humValidCount = 0
+        var cloudValidSum = 0.0
+        var cloudValidCount = 0
+        var cloudLowSum = 0.0
+        var cloudLowCount = 0
+        var cloudMidSum = 0.0
+        var cloudMidCount = 0
+        var cloudHighSum = 0.0
+        var cloudHighCount = 0
+        var radSum = 0.0
+        var radCount = 0
+        var firstPressure: Double?
+        var noonPressure: Double?
+    }
+
     static func build(_ weather: WeatherBundle, latitude: Double, longitude: Double) -> DerivedForecast {
         let logic = LogicEngine.shared
         let hourlyMap = weather.hourly
@@ -1444,73 +1506,156 @@ struct DerivedForecast {
         let daySnow = dailyMap.numbers("snowfall_sum")
         let dayGust = dailyMap.numbers("wind_gusts_10m_max")
         let startDay = weather.todayIndex
+        let offsetSeconds = weather.utcOffset
 
-        let parser = DateFormatter()
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.dateFormat = "yyyy-MM-dd"
-        let shortOut = DateFormatter()
-        shortOut.locale = Locale(identifier: "en_US")
-        shortOut.dateFormat = "EEE MMM d"
-        let fullOut = DateFormatter()
-        fullOut.locale = Locale(identifier: "en_US")
-        fullOut.dateFormat = "EEEE MMM d"
+        // Single linear pass over hourly arrays instead of ~96 full-payload JSC crossings.
+        var buckets: [String: DailyHourlyBucket] = [:]
+        buckets.reserveCapacity(dayTimes.count + 2)
+        for i in 0..<times.count {
+            let stamp = times[i]
+            let dayKey = String(stamp.prefix(10))
+            var b = buckets[dayKey] ?? DailyHourlyBucket()
+            b.count += 1
+            if i < temps.count, let v = temps[i] { b.tempSum += v }
+            if i < humidities.count, let v = humidities[i] {
+                b.humSum += v
+                b.humValidSum += v
+                b.humValidCount += 1
+            }
+            if i < precips.count, let v = precips[i] { b.precipSum += v }
+            if i < winds.count, let v = winds[i] {
+                if v > b.windMax { b.windMax = v }
+            }
+            if i < clouds.count, let v = clouds[i] {
+                b.cloudValidSum += v
+                b.cloudValidCount += 1
+            }
+            if i < cloudLows.count, let v = cloudLows[i] {
+                b.cloudLowSum += v
+                b.cloudLowCount += 1
+            }
+            if i < cloudMids.count, let v = cloudMids[i] {
+                b.cloudMidSum += v
+                b.cloudMidCount += 1
+            }
+            if i < cloudHighs.count, let v = cloudHighs[i] {
+                b.cloudHighSum += v
+                b.cloudHighCount += 1
+            }
+            if i < radiation.count, let v = radiation[i] {
+                b.radSum += v
+                b.radCount += 1
+            }
+            if i < pressures.count, let p = pressures[i] {
+                if b.firstPressure == nil { b.firstPressure = p }
+                if b.noonPressure == nil, stamp.contains("T12:") { b.noonPressure = p }
+            }
+            buckets[dayKey] = b
+        }
 
         func clock(_ iso: String?) -> String {
             guard let iso, !iso.isEmpty else { return "" }
-            return logic.string("formatIsoLocalClock", [iso]) ?? ""
+            return Self.isoLocalClock(iso) ?? (logic.string("formatIsoLocalClock", [iso]) ?? "")
         }
         func labels(_ date: String) -> (short: String, full: String) {
-            guard let parsed = parser.date(from: date) else { return (date, date) }
-            return (shortOut.string(from: parsed), fullOut.string(from: parsed))
-        }
-        func average(_ field: String, _ date: String) -> Double {
-            logic.number("getAverageHourlyValueForDate", [hourlyMap.raw, field, date]) ?? 0
-        }
-        func noonPressure(_ date: String) -> Double {
-            let noon = times.firstIndex { $0.hasPrefix(date) && $0.contains("T12:") } ?? times.firstIndex { $0.hasPrefix(date) }
-            guard let noon, noon < pressures.count, let hpa = pressures[noon] else { return 0 }
-            return hpa * 0.02953
-        }
-        func moonPhase(on date: String) -> Double {
-            logic.number("moonPhaseOnLocalDate", [date, weather.utcOffset]) ?? 0
-        }
-        func moonPhase(at iso: String) -> Double {
-            let ms = logic.number("parseLocationLocalIso", [iso, weather.utcOffset]) ?? 0
-            return logic.number("calculateMoonPhase", [ms]) ?? 0
-        }
-        func niceScore(_ date: String, index: Int) -> Double {
-            let avg = logic.object("calculateDailyAveragesForDateString", [hourlyMap.raw, date]) as Any
-            let breakdown = logic.object("getNiceWeatherBreakdown", [weather.root.raw, avg, index])
-            return JSONMap(breakdown).number("score") ?? 0
+            dayFormatLock.lock()
+            defer { dayFormatLock.unlock() }
+            guard let parsed = dayParser.date(from: date) else { return (date, date) }
+            return (shortDayOut.string(from: parsed), fullDayOut.string(from: parsed))
         }
 
+        let currentUV = weather.current.number("uv_index") ?? 0
         var radiationAvgs: [Double] = []
         var dailyDraft: [(index: Int, date: String, chance: Double?, radiation: Double)] = []
+        radiationAvgs.reserveCapacity(max(dayTimes.count - startDay, 0))
+        dailyDraft.reserveCapacity(max(dayTimes.count - startDay, 0))
         for (index, date) in dayTimes.enumerated() where index >= startDay {
             let chance = dayChances.indices.contains(index) ? dayChances[index] : nil
-            let rad = average("shortwave_radiation", date)
+            let b = buckets[date]
+            let rad = (b != nil && b!.radCount > 0) ? (b!.radSum / Double(b!.radCount)) : 0
             radiationAvgs.append(rad)
             dailyDraft.append((index, date, chance, rad))
         }
         let maxDailyRad = max(radiationAvgs.max() ?? 0, 1)
+
+        let startHour = hourlyStartIndex(times: times, utcOffset: offsetSeconds)
+        var hourRadiation: [Double] = []
+        hourRadiation.reserveCapacity(48)
+        for offset in 0..<48 {
+            let index = startHour + offset
+            guard index < times.count else { break }
+            hourRadiation.append((radiation.indices.contains(index) ? radiation[index] : nil) ?? 0)
+        }
+        let maxHourRad = max(hourRadiation.max() ?? 0, 1)
+
+        // Batch all day + hour + current moon phase calls into a single JSC crossing.
+        let nowMs = Date().timeIntervalSince1970 * 1000
+        let dayDateStrings = dailyDraft.map(\.date)
+        var hourTimestamps: [Double] = []
+        hourTimestamps.reserveCapacity(hourRadiation.count)
+        for offset in 0..<hourRadiation.count {
+            let stamp = times[startHour + offset]
+            let ms = LocationHour.absoluteSeconds(localISO: stamp, utcOffsetSeconds: offsetSeconds).map { $0 * 1000 } ?? nowMs
+            hourTimestamps.append(ms)
+        }
+        let moonBatch = logic.moonPhases(
+            dayDates: dayDateStrings,
+            hourTimestampsMs: hourTimestamps,
+            utcOffset: offsetSeconds,
+            nowMs: nowMs
+        )
+        var moonByDate: [String: Double] = [:]
+        moonByDate.reserveCapacity(dayDateStrings.count)
+        for (i, d) in dayDateStrings.enumerated() where i < moonBatch.days.count {
+            moonByDate[d] = moonBatch.days[i]
+        }
+        func moonPhase(on date: String) -> Double {
+            if let cached = moonByDate[date] { return cached }
+            return logic.number("moonPhaseOnLocalDate", [date, offsetSeconds]) ?? 0
+        }
+
         var niceByDate: [String: Double] = [:]
+        niceByDate.reserveCapacity(dailyDraft.count)
         let daily: [DayRow] = dailyDraft.map { draft in
             let index = draft.index
             let date = draft.date
             let text = labels(date)
             let code = dayCodes.indices.contains(index) ? dayCodes[index] : nil
+            let codeInt = code.map { Int($0) }
             let chance = draft.chance
             let sunrise = daySunrise.indices.contains(index) ? daySunrise[index] : nil
             let sunset = daySunset.indices.contains(index) ? daySunset[index] : nil
-            let score = niceScore(date, index: index)
+            let b = buckets[date]
+            let score: Double = {
+                guard let b, b.count > 0 else { return 0 }
+                let avgTemp = b.tempSum / Double(b.count)
+                let avgHum = b.humSum / Double(b.count)
+                let cloudAvg: Double? = b.cloudValidCount > 0 ? (b.cloudValidSum / Double(b.cloudValidCount)) : nil
+                return Self.niceWeatherScore(
+                    avgTemp: avgTemp,
+                    avgHumidity: avgHum,
+                    precipSum: b.precipSum,
+                    windMax: b.windMax,
+                    uvIndex: currentUV,
+                    precipProbability: chance ?? 0,
+                    cloudCover: cloudAvg
+                )
+            }()
             niceByDate[date] = score
+            let humAvg = (b != nil && b!.humValidCount > 0) ? (b!.humValidSum / Double(b!.humValidCount)) : 0
+            let lowAvg = (b != nil && b!.cloudLowCount > 0) ? (b!.cloudLowSum / Double(b!.cloudLowCount)) : 0
+            let midAvg = (b != nil && b!.cloudMidCount > 0) ? (b!.cloudMidSum / Double(b!.cloudMidCount)) : 0
+            let highAvg = (b != nil && b!.cloudHighCount > 0) ? (b!.cloudHighSum / Double(b!.cloudHighCount)) : 0
+            let pressureHpa = b?.noonPressure ?? b?.firstPressure
+            let pressureInHg = pressureHpa.map { $0 * 0.02953 } ?? 0
             return DayRow(
                 id: index,
                 date: date,
+                axisDate: ForecastDisplay.parseUTCDay(date) ?? .distantPast,
                 label: text.short,
                 fullLabel: text.full,
-                summary: logic.weatherDescription(code.map { Int($0) }),
-                code: code.map { Int($0) },
+                summary: Self.weatherDescription(codeInt),
+                code: codeInt,
                 high: dayHighs.indices.contains(index) ? dayHighs[index] : nil,
                 low: dayLows.indices.contains(index) ? dayLows[index] : nil,
                 precip: dayPrecips.indices.contains(index) ? dayPrecips[index] : nil,
@@ -1523,43 +1668,40 @@ struct DerivedForecast {
                 sunset: sunset,
                 sunriseClock: clock(sunrise),
                 sunsetClock: clock(sunset),
-                iconFile: logic.weatherIconFile(code: code.map { Int($0) }, isDay: true, precipProbability: chance),
+                iconFile: Self.weatherIconFile(code: codeInt, isDay: true, precipProbability: chance),
                 snowSum: (daySnow.indices.contains(index) ? daySnow[index] : nil) ?? 0,
                 gust: dayGust.indices.contains(index) ? dayGust[index] : nil,
-                humidityAvg: average("relative_humidity_2m", date),
-                cloudLowAvg: average("cloud_cover_low", date),
-                cloudMidAvg: average("cloud_cover_mid", date),
-                cloudHighAvg: average("cloud_cover_high", date),
+                humidityAvg: humAvg,
+                cloudLowAvg: lowAvg,
+                cloudMidAvg: midAvg,
+                cloudHighAvg: highAvg,
                 brightness: draft.radiation / maxDailyRad * 100,
-                pressureInHg: noonPressure(date),
+                pressureInHg: pressureInHg,
                 niceScore: score,
                 moonPhase: moonPhase(on: date)
             )
         }
 
-        let startHour = hourlyStartIndex(times: times, utcOffset: weather.utcOffset)
-        var hourRadiation: [Double] = []
-        for offset in 0..<48 {
-            let index = startHour + offset
-            guard index < times.count else { break }
-            hourRadiation.append((radiation.indices.contains(index) ? radiation[index] : nil) ?? 0)
-        }
-        let maxHourRad = max(hourRadiation.max() ?? 0, 1)
         var hourly: [HourRow] = []
         hourly.reserveCapacity(hourRadiation.count)
         for offset in 0..<hourRadiation.count {
             let index = startHour + offset
             let code = codes.indices.contains(index) ? codes[index] : nil
+            let codeInt = code.map { Int($0) }
             let isDay = ((isDayValues.indices.contains(index) ? isDayValues[index] : nil) ?? 1) != 0
             let chance = chances.indices.contains(index) ? chances[index] : nil
             let uv = uvs.indices.contains(index) ? uvs[index] : nil
             let stamp = times[index]
             let date = String(stamp.prefix(10))
+            let rowClock = clock(stamp)
+            let hourMoon = offset < moonBatch.hours.count ? moonBatch.hours[offset] : 0
             hourly.append(HourRow(
                 id: index,
                 time: stamp,
-                clock: logic.string("formatIsoLocalClock", [stamp]) ?? stamp,
-                code: code.map { Int($0) },
+                clock: rowClock,
+                axisDate: ForecastDisplay.parseUTCHour(stamp) ?? .distantPast,
+                compactClock: ForecastDisplay.timeLabel(rowClock, stamp: stamp),
+                code: codeInt,
                 isDay: isDay,
                 temp: temps.indices.contains(index) ? temps[index] : nil,
                 feels: feels.indices.contains(index) ? feels[index] : nil,
@@ -1570,7 +1712,7 @@ struct DerivedForecast {
                 windDir: windDirs.indices.contains(index) ? windDirs[index] : nil,
                 windGust: gusts.indices.contains(index) ? gusts[index] : nil,
                 uv: uv,
-                uvLabel: uv.map { logic.uvLabel($0) } ?? "",
+                uvLabel: uv.map { Self.uvLabel($0) } ?? "",
                 cloudLow: cloudLows.indices.contains(index) ? cloudLows[index] : nil,
                 cloudMid: cloudMids.indices.contains(index) ? cloudMids[index] : nil,
                 cloudHigh: cloudHighs.indices.contains(index) ? cloudHighs[index] : nil,
@@ -1580,19 +1722,20 @@ struct DerivedForecast {
                 radiation: radiation.indices.contains(index) ? radiation[index] : nil,
                 brightness: hourRadiation[offset] / maxHourRad * 100,
                 niceScore: niceByDate[date] ?? 0,
-                moonPhase: moonPhase(at: stamp),
-                iconFile: logic.weatherIconFile(code: code.map { Int($0) }, isDay: isDay)
+                moonPhase: hourMoon,
+                iconFile: Self.weatherIconFile(code: codeInt, isDay: isDay)
             ))
         }
 
         let current = weather.current
         let isDay = current.int("is_day") != 0
-        let description = logic.weatherDescription(current.int("weather_code"))
-        let icon = logic.weatherIconFile(code: current.int("weather_code"), isDay: isDay)
-        let uvDetail = current.number("uv_index").map { logic.uvLabel($0) } ?? ""
+        let currentCode = current.int("weather_code")
+        let description = Self.weatherDescription(currentCode)
+        let icon = Self.weatherIconFile(code: currentCode, isDay: isDay)
+        let uvDetail = current.number("uv_index").map { Self.uvLabel($0) } ?? ""
         let sun: SunSnapshot? = daily.first.map { today in
-            let riseMs = logic.number("parseLocationLocalIso", [today.sunrise ?? "", weather.utcOffset]) ?? 0
-            let setMs = logic.number("parseLocationLocalIso", [today.sunset ?? "", weather.utcOffset]) ?? 0
+            let riseMs = today.sunrise.flatMap { LocationHour.absoluteSeconds(localISO: $0, utcOffsetSeconds: offsetSeconds).map { $0 * 1000 } } ?? 0
+            let setMs = today.sunset.flatMap { LocationHour.absoluteSeconds(localISO: $0, utcOffsetSeconds: offsetSeconds).map { $0 * 1000 } } ?? 0
             return SunSnapshot(
                 high: today.high,
                 low: today.low,
@@ -1618,16 +1761,14 @@ struct DerivedForecast {
             }
         }
 
-        let nowMs = Date().timeIntervalSince1970 * 1000
-        let phase = logic.number("calculateMoonPhase", [nowMs]) ?? 0
+        let phase = moonBatch.now
         let info = JSONMap(logic.object("getMoonPhase", [phase]))
         let moonTimes = JSONMap(logic.object("moonTimesMs", [nowMs, latitude, longitude]))
-        let offset = weather.utcOffset
         let moon = MoonSnapshot(
             emoji: info.string("emoji") ?? "🌑",
             name: info.string("name") ?? "Unknown",
-            rise: moonTimes.number("rise").flatMap { logic.string("formatInstantInLocation", [$0, offset]) } ?? "n/a",
-            set: moonTimes.number("set").flatMap { logic.string("formatInstantInLocation", [$0, offset]) } ?? "n/a",
+            rise: moonTimes.number("rise").flatMap { logic.string("formatInstantInLocation", [$0, offsetSeconds]) } ?? "n/a",
+            set: moonTimes.number("set").flatMap { logic.string("formatInstantInLocation", [$0, offsetSeconds]) } ?? "n/a",
             illumination: logic.number("getMoonIllumination", [nowMs]).map { "\(Int($0))%" } ?? "—",
             nextFull: JSONMap(logic.object("getNextFullMoon", [nowMs])).int("days").map { "in \($0)d" } ?? "—",
             nextNew: JSONMap(logic.object("getNextNewMoon", [nowMs])).int("days").map { "in \($0)d" } ?? "—"
@@ -1645,6 +1786,158 @@ struct DerivedForecast {
             conditionIcon: icon,
             currentUVDetail: uvDetail
         )
+    }
+
+    private static func isoLocalClock(_ iso: String) -> String? {
+        let bytes = Array(iso.utf8)
+        guard let tIndex = bytes.firstIndex(of: 84), tIndex + 5 < bytes.count,
+              bytes[tIndex + 3] == 58 else { return nil }
+        let h1 = bytes[tIndex + 1]
+        let h2 = bytes[tIndex + 2]
+        let m1 = bytes[tIndex + 4]
+        let m2 = bytes[tIndex + 5]
+        guard h1 >= 48 && h1 <= 57, h2 >= 48 && h2 <= 57,
+              m1 >= 48 && m1 <= 57, m2 >= 48 && m2 <= 57 else { return nil }
+        let hour24 = Int(h1 - 48) * 10 + Int(h2 - 48)
+        let ampm = hour24 >= 12 ? "PM" : "AM"
+        let h12 = hour24 % 12 == 0 ? 12 : hour24 % 12
+        return "\(h12):\(Character(UnicodeScalar(m1)))\(Character(UnicodeScalar(m2))) \(ampm)"
+    }
+
+    private static func niceWeatherScore(
+        avgTemp: Double,
+        avgHumidity: Double,
+        precipSum: Double,
+        windMax: Double,
+        uvIndex: Double,
+        precipProbability: Double,
+        cloudCover: Double?
+    ) -> Double {
+        guard avgTemp.isFinite, avgHumidity.isFinite, precipSum.isFinite, windMax.isFinite else { return 0 }
+        var score = 10.0
+        if avgTemp < 50 { score -= 4 }
+        else if avgTemp < 60 { score -= 2 }
+        else if avgTemp > 92 { score -= 4 }
+        else if avgTemp > 85 { score -= 2 }
+        else if avgTemp > 78 { score -= 1 }
+
+        if precipSum > 0.5 { score -= 3 }
+        else if precipSum > 0.1 { score -= 2 }
+        else if precipSum > 0 { score -= 1 }
+
+        if precipProbability >= 70 { score -= 2 }
+        else if precipProbability >= 40 { score -= 1 }
+
+        if windMax > 25 { score -= 3 }
+        else if windMax > 18 { score -= 2 }
+        else if windMax > 12 { score -= 1 }
+
+        if avgHumidity > 80 { score -= 2 }
+        else if avgHumidity > 65 { score -= 1 }
+        else if avgHumidity < 25 { score -= 1 }
+
+        if let cloudCover {
+            if cloudCover > 85 { score -= 2 }
+            else if cloudCover > 65 { score -= 1 }
+        }
+
+        if uvIndex >= 9 { score -= 1 }
+        return max(0, min(10, score.rounded()))
+    }
+
+    private static func uvLabel(_ value: Double) -> String {
+        guard value.isFinite else { return "Low" }
+        if value < 3 { return "Low" }
+        if value < 6 { return "Moderate" }
+        if value < 8 { return "High" }
+        if value < 11 { return "Very high" }
+        return "Extreme"
+    }
+
+    private static func weatherDescription(_ code: Int?) -> String {
+        switch code {
+        case 0: return "Clear sky"
+        case 1: return "Mainly clear"
+        case 2: return "Partly cloudy"
+        case 3: return "Overcast"
+        case 45: return "Foggy"
+        case 48: return "Depositing rime fog"
+        case 51: return "Light drizzle"
+        case 53: return "Moderate drizzle"
+        case 55: return "Dense drizzle"
+        case 56: return "Light freezing drizzle"
+        case 57: return "Dense freezing drizzle"
+        case 61: return "Slight rain"
+        case 63: return "Moderate rain"
+        case 65: return "Heavy rain"
+        case 66: return "Light freezing rain"
+        case 67: return "Heavy freezing rain"
+        case 71: return "Slight snow"
+        case 73: return "Moderate snow"
+        case 75: return "Heavy snow"
+        case 77: return "Snow grains"
+        case 80: return "Slight rain showers"
+        case 81: return "Moderate rain showers"
+        case 82: return "Violent rain showers"
+        case 85: return "Slight snow showers"
+        case 86: return "Heavy snow showers"
+        case 95: return "Thunderstorm"
+        case 96: return "Thunderstorm with slight hail"
+        case 99: return "Thunderstorm with heavy hail"
+        default: return "Unknown"
+        }
+    }
+
+    private static func weatherIconFile(code: Int?, isDay: Bool, precipProbability: Double? = nil) -> String {
+        var resolved = code
+        if let precipProbability, precipProbability <= 30, let c = code {
+            switch c {
+            case 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99:
+                resolved = 2
+            default:
+                break
+            }
+        }
+        if !isDay {
+            switch resolved {
+            case 0: return "clear-night.svg"
+            case 1: return "mostly-clear-night.svg"
+            case 2: return "partly-cloudy-night.svg"
+            case 3: return "overcast-night.svg"
+            case 45, 48: return "fog-night.svg"
+            case 51, 53, 55: return "partly-cloudy-night-drizzle.svg"
+            case 56, 57, 66: return "partly-cloudy-night-sleet.svg"
+            case 61, 80: return "partly-cloudy-night-rain.svg"
+            case 63, 81: return "overcast-night-rain.svg"
+            case 65, 82: return "extreme-night-rain.svg"
+            case 67: return "overcast-night-sleet.svg"
+            case 71, 85: return "partly-cloudy-night-snow.svg"
+            case 73, 77, 86: return "overcast-night-snow.svg"
+            case 75: return "extreme-night-snow.svg"
+            case 95: return "thunderstorms-night-rain.svg"
+            case 96, 99: return "thunderstorms-night-hail.svg"
+            default: return "clear-night.svg"
+            }
+        }
+        switch resolved {
+        case 0: return "clear-day.svg"
+        case 1: return "mostly-clear-day.svg"
+        case 2: return "partly-cloudy-day.svg"
+        case 3: return "overcast-day.svg"
+        case 45, 48: return "fog-day.svg"
+        case 51, 53, 55: return "partly-cloudy-day-drizzle.svg"
+        case 56, 57, 66: return "partly-cloudy-day-sleet.svg"
+        case 61, 80: return "partly-cloudy-day-rain.svg"
+        case 63, 81: return "overcast-day-rain.svg"
+        case 65, 82: return "extreme-day-rain.svg"
+        case 67: return "overcast-day-sleet.svg"
+        case 71, 85: return "partly-cloudy-day-snow.svg"
+        case 73, 77, 86: return "overcast-day-snow.svg"
+        case 75: return "extreme-day-snow.svg"
+        case 95: return "thunderstorms-day-rain.svg"
+        case 96, 99: return "thunderstorms-day-hail.svg"
+        default: return "clear-day.svg"
+        }
     }
 
     private static func hourlyStartIndex(times: [String], utcOffset: Int) -> Int {

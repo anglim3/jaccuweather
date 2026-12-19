@@ -44,64 +44,31 @@ enum ForecastSeries: String, CaseIterable, Identifiable {
 struct ForecastView: View {
     @Environment(WeatherViewModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
-    @State private var hourlyMode = ForecastSeries.normalized(LaunchArgs.hourly)
-    @State private var dailySeries = ForecastSeries.normalized(LaunchArgs.daily)
-    @State private var hourlySelection: Date?
-    @State private var dailySelection: Date?
-    @State private var hourlyTideSelection: Date?
-    @State private var dailyTideSelection: Date?
 
     private var theme: JWPalette { JWPalette.forScheme(colorScheme) }
 
     var body: some View {
         TabScreenScroll(scrollTo: LaunchArgs.anchor, bottomPadding: ForecastLayout.scrollEndPadding) {
-            ForecastPanel(title: "48-Hour Forecast") {
-                if hourlySkeleton {
-                    SeriesMenuSkeleton()
-                } else {
-                    seriesMenu(selection: $hourlyMode, label: "48-hour chart")
-                }
-            } content: {
-                if hourlySkeleton {
-                    HourlyForecastSkeleton().transition(.opacity)
-                } else if model.hourlyRows.isEmpty {
-                    if let status = forecastStatus {
-                        emptyLine(status)
-                    }
-                } else {
-                    chart48
-                    HourlyStrip(
-                        rows: model.hourlyRows,
-                        mode: hourlyMode,
-                        theme: theme,
-                        selection: hourlyMode == "tides" ? $hourlyTideSelection : $hourlySelection
-                    )
-                }
-            }
-            .jwSkeletonFade(hourlySkeleton)
+            HourlyForecastSection(
+                rows: model.hourlyRows,
+                tides: model.tides,
+                skeleton: hourlySkeleton,
+                forecastStatus: forecastStatus,
+                theme: theme,
+                menuBuilder: { selection, label in seriesMenu(selection: selection, label: label) }
+            )
             .id("hourly")
 
-            ForecastPanel(title: "14-Day Forecast") {
-                if dailySkeleton {
-                    SeriesMenuSkeleton()
-                } else {
-                    seriesMenu(selection: $dailySeries, label: "14-day chart")
-                }
-            } content: {
-                if dailySkeleton {
-                    DailyForecastSkeleton().transition(.opacity)
-                } else if model.dailyRows.isEmpty {
-                    if model.hourlyRows.isEmpty == false {
-                        emptyLine("Daily forecast will appear here.")
-                    }
-                } else {
-                    dailyChart
-                    DailyDetailList(days: model.dailyRows, theme: theme)
-                        .equatable()
-                }
-            }
-            .jwSkeletonFade(dailySkeleton)
+            DailyForecastSection(
+                days: model.dailyRows,
+                tides: model.tides,
+                hasHourly: !model.hourlyRows.isEmpty,
+                skeleton: dailySkeleton,
+                theme: theme,
+                menuBuilder: { selection, label in seriesMenu(selection: selection, label: label) }
+            )
             .id("daily")
+
             Color.clear
                 .frame(height: 1)
                 .id("forecast-end")
@@ -109,33 +76,6 @@ struct ForecastView: View {
         .navigationTitle("Forecast")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("forecast-screen")
-        .onAppear {
-            if LaunchArgs.value("hourly") != nil { hourlyMode = ForecastSeries.normalized(LaunchArgs.hourly) }
-            if LaunchArgs.value("daily") != nil { dailySeries = ForecastSeries.normalized(LaunchArgs.daily) }
-            applyLaunchScrub()
-        }
-        .onChange(of: hourlyMode) { _, _ in
-            hourlySelection = nil
-            hourlyTideSelection = nil
-            applyLaunchScrub()
-        }
-        .onChange(of: dailySeries) { _, _ in
-            dailySelection = nil
-            dailyTideSelection = nil
-        }
-        .onChange(of: model.hourlyRows.map(\.id)) { _, _ in applyLaunchScrub() }
-    }
-
-    private func applyLaunchScrub() {
-        #if DEBUG
-        guard let index = LaunchArgs.scrubHour, model.hourlyRows.indices.contains(index) else { return }
-        let date = ForecastDates.hour(model.hourlyRows[index].time)
-        if hourlyMode == "tides" {
-            if hourlyTideSelection != date { hourlyTideSelection = date }
-        } else if hourlySelection != date {
-            hourlySelection = date
-        }
-        #endif
     }
 
     private var hourlySkeleton: Bool { model.showsWeatherSkeleton }
@@ -174,344 +114,224 @@ struct ForecastView: View {
         .accessibilityLabel(label)
     }
 
-    @ViewBuilder
-    private var chart48: some View {
-        if hourlyMode == "tides", let tides = model.tides {
-            let curve = Array(tides.curve.prefix(192))
-            tideChart(curve, selection: $hourlyTideSelection, hourly: true, readout: tideReadout(hourlyTideSelection, curve: curve))
-                .accessibilityIdentifier("hourly-chart")
-        } else if hourlyMode == "cloud" {
-            cloudChart(samples: hourlyCloudSamples, hourly: true, selection: $hourlySelection, readout: hourlyScrubText)
-                .accessibilityIdentifier("hourly-chart")
-        } else if hourlyMode == "wind" {
-            windChart(model.hourlyRows.map { row in
-                WindSample(id: "h\(row.id)", axis: ForecastDates.hour(row.time), speed: row.wind ?? 0, gust: row.windGust ?? 0)
-            }, hourly: true, selection: $hourlySelection, readout: hourlyScrubText)
-                .accessibilityIdentifier("hourly-chart")
-        } else {
-            singleSeriesChart(
-                hourlyPoints,
-                series: hourlyMode,
-                hourly: true,
-                domain: hourlyYDomain,
-                unit: seriesUnit(hourlyMode),
-                selection: $hourlySelection,
-                readout: hourlyScrubText
-            )
-            .accessibilityIdentifier("hourly-chart")
-        }
-    }
-
-    @ViewBuilder
-    private var dailyChart: some View {
-        if dailySeries == "cloud" {
-            cloudChart(samples: dailyCloudSamples, hourly: false, selection: $dailySelection, readout: dailyScrubText)
-                .accessibilityIdentifier("daily-chart")
-        } else if dailySeries == "tides", let tides = model.tides {
-            tideChart(tides.curve, selection: $dailyTideSelection, hourly: false, readout: tideReadout(dailyTideSelection, curve: tides.curve))
-                .accessibilityIdentifier("daily-chart")
-        } else if dailySeries == "wind" {
-            windChart(model.dailyRows.map { day in
-                WindSample(id: "d\(day.id)", axis: ForecastDates.day(day.date), speed: day.wind ?? 0, gust: day.gust)
-            }, hourly: false, selection: $dailySelection, readout: dailyScrubText)
-                .accessibilityIdentifier("daily-chart")
-        } else if dailySeries == "temp" || dailySeries == "feelslike" {
-            rangeChart(dailyRangeSamples, hourly: false, selection: $dailySelection, readout: dailyScrubText)
-                .accessibilityIdentifier("daily-chart")
-        } else {
-            singleSeriesChart(
-                dailyPoints,
-                series: dailySeries,
-                hourly: false,
-                domain: dailyYDomain,
-                unit: seriesUnit(dailySeries),
-                selection: $dailySelection,
-                readout: dailyScrubText
-            )
-            .accessibilityIdentifier("daily-chart")
-        }
-    }
-
-    /// Legend and scrub value float on the plot. They never join the layout,
-    /// so the chart frame stays put when either appears.
-    private func fittedChart<V: View>(
-        readout: String?,
-        legend keys: [(title: String, color: Color)] = [],
-        @ViewBuilder chart: () -> V
-    ) -> some View {
-        chart()
-            .chartLegend(.hidden)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: ForecastLayout.chartHeight)
-            .overlay(alignment: .topLeading) {
-                chartBadge(readout: readout, keys: keys)
-                    .padding(.leading, ForecastLayout.badgeLeading)
-                    .padding(.top, ForecastLayout.spacingXS)
-                    .padding(.trailing, ForecastLayout.spacingS)
-                    .allowsHitTesting(false)
-            }
-    }
-
-    @ViewBuilder
-    private func chartBadge(readout: String?, keys: [(title: String, color: Color)]) -> some View {
-        if let readout {
-            Text(readout)
-                .font(ForecastType.readout)
-                .monospacedDigit()
-                .foregroundStyle(theme.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .padding(.horizontal, ForecastLayout.pillPaddingH)
-                .padding(.vertical, ForecastLayout.pillPaddingV)
-                .jwInsetTile()
-                .accessibilityAddTraits(.updatesFrequently)
-        } else if !keys.isEmpty {
-            legend(keys)
-                .padding(.horizontal, ForecastLayout.pillPaddingH)
-                .padding(.vertical, ForecastLayout.pillPaddingV)
-                .jwInsetTile()
-        }
-    }
-
-    private func tideChart(_ curve: [TideExtreme], selection: Binding<Date?>, hourly: Bool, readout: String?) -> some View {
-        let nearest = selection.wrappedValue.flatMap { nearestTide($0, in: curve) }
-        let values = curve.map(\.value)
-        let span = chartDomain(values, includeZero: false)
-        return fittedChart(readout: readout) {
-            Chart {
-            ForEach(curve) { point in
-                AreaMark(
-                    x: .value("t", point.time),
-                    yStart: .value("base", span.lowerBound),
-                    yEnd: .value("ft", point.value)
-                )
-                .foregroundStyle(JWChart.area(JWChart.tide))
-                .interpolationMethod(.monotone)
-                LineMark(x: .value("t", point.time), y: .value("ft", point.value))
-                    .foregroundStyle(JWChart.tide)
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
-            }
-            if let nearest {
-                RuleMark(x: .value("t", nearest.time))
-                    .foregroundStyle(theme.text.opacity(0.85))
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartRuleWidth))
-                PointMark(x: .value("t", nearest.time), y: .value("ft", nearest.value))
-                    .foregroundStyle(theme.gold)
-                    .symbolSize(ForecastLayout.chartPointSize)
-            }
-        }
-        .chartYScale(domain: span)
-        .chartYAxisLabel("ft")
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
-        .modifier(DateScrubber(selection: selection))
-        }
-    }
-
-    private func windChart(_ samples: [WindSample], hourly: Bool, selection: Binding<Date?>, readout: String?) -> some View {
-        let axes = ForecastDates.unique(samples.map(\.axis))
-        let selected = selection.wrappedValue.flatMap { axis in samples.first { $0.axis == axis } }
-        let span = chartDomain(samples.flatMap { sample in
-            var values = [sample.speed]
-            if let gust = sample.gust { values.append(gust) }
-            return values
-        }, includeZero: true)
-        return fittedChart(readout: readout, legend: [("Speed", JWChart.wind), ("Gust", JWChart.orange)]) {
-            Chart {
-            ForEach(samples) { sample in
-                AreaMark(
-                    x: .value("t", sample.axis),
-                    yStart: .value("base", span.lowerBound),
-                    yEnd: .value("mph", sample.speed)
-                )
-                .foregroundStyle(JWChart.area(JWChart.wind))
-                .interpolationMethod(.monotone)
-                LineMark(x: .value("t", sample.axis), y: .value("mph", sample.speed))
-                    .foregroundStyle(by: .value("series", "Speed"))
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
-            }
-            ForEach(samples) { sample in
-                if let gust = sample.gust {
-                    LineMark(x: .value("t", sample.axis), y: .value("mph", gust))
-                        .foregroundStyle(by: .value("series", "Gust"))
-                        .interpolationMethod(.monotone)
-                        .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
-                }
-            }
-            if let selected {
-                RuleMark(x: .value("t", selected.axis))
-                    .foregroundStyle(theme.text.opacity(0.85))
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartRuleWidth))
-                PointMark(x: .value("t", selected.axis), y: .value("mph", selected.speed))
-                    .foregroundStyle(theme.gold)
-                    .symbolSize(ForecastLayout.chartPointSize)
-                if let gust = selected.gust {
-                    PointMark(x: .value("t", selected.axis), y: .value("mph", gust))
-                        .foregroundStyle(theme.gold)
-                        .symbolSize(ForecastLayout.chartPointSize)
-                }
-            }
-        }
-        .chartYScale(domain: span)
-        .chartForegroundStyleScale(["Speed": JWChart.wind, "Gust": JWChart.orange])
-        .chartYAxisLabel("mph")
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
-        .modifier(SeriesScrubber(dates: axes, selection: selection))
-        }
-    }
-
-    private func rangeChart(_ samples: [RangeSample], hourly: Bool, selection: Binding<Date?>, readout: String?) -> some View {
-        let axes = ForecastDates.unique(samples.map(\.axis))
-        let selected = selection.wrappedValue.flatMap { axis in samples.first { $0.axis == axis } }
-        let series = hourly ? hourlyMode : dailySeries
-        let highColor = JWChart.high(series)
-        let lowColor = JWChart.low(series)
-        let span = chartDomain(samples.flatMap { [$0.high, $0.low] }, includeZero: false)
-        return fittedChart(readout: readout, legend: [("High", highColor), ("Low", lowColor)]) {
-            Chart {
-            ForEach(samples) { sample in
-                AreaMark(
-                    x: .value("t", sample.axis),
-                    yStart: .value("base", span.lowerBound),
-                    yEnd: .value("high", sample.high)
-                )
-                .foregroundStyle(by: .value("band", "HighFill"))
-                .interpolationMethod(.monotone)
-            }
-            ForEach(samples) { sample in
-                AreaMark(
-                    x: .value("t", sample.axis),
-                    yStart: .value("base", span.lowerBound),
-                    yEnd: .value("low", sample.low)
-                )
-                .foregroundStyle(by: .value("band", "LowFill"))
-                .interpolationMethod(.monotone)
-            }
-            ForEach(samples) { sample in
-                LineMark(x: .value("t", sample.axis), y: .value("high", sample.high))
-                    .foregroundStyle(by: .value("series", "High"))
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
-                LineMark(x: .value("t", sample.axis), y: .value("low", sample.low))
-                    .foregroundStyle(by: .value("series", "Low"))
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
-            }
-            if let selected {
-                RuleMark(x: .value("t", selected.axis))
-                    .foregroundStyle(theme.text.opacity(0.85))
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartRuleWidth))
-                PointMark(x: .value("t", selected.axis), y: .value("°", selected.high))
-                    .foregroundStyle(theme.gold)
-                    .symbolSize(ForecastLayout.chartPointSize)
-                PointMark(x: .value("t", selected.axis), y: .value("°", selected.low))
-                    .foregroundStyle(theme.gold)
-                    .symbolSize(ForecastLayout.chartPointSize)
-            }
-        }
-        .chartYScale(domain: span)
-        .chartForegroundStyleScale([
-            "HighFill": highColor.opacity(0.22),
-            "LowFill": lowColor.opacity(0.18),
-            "High": highColor,
-            "Low": lowColor
-        ])
-        .chartYAxisLabel("°F")
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
-        .modifier(SeriesScrubber(dates: axes, selection: selection))
-        }
-    }
-
-    private func singleSeriesChart(_ samples: [PlotPoint], series: String, hourly: Bool, domain: ClosedRange<Double>?, unit: String, selection: Binding<Date?>, readout: String?) -> some View {
-        let axes = ForecastDates.unique(samples.map(\.axis))
-        let selected = selection.wrappedValue.flatMap { axis in samples.first { $0.axis == axis } }
-        let color = JWChart.line(series)
-        let includeZero = domain?.lowerBound == 0 || series == "precip" || series == "snow" || series == "wind"
-        let span = domain ?? chartDomain(samples.map(\.value), includeZero: includeZero)
-        return fittedChart(readout: readout) {
-            Chart {
-            ForEach(samples) { sample in
-                AreaMark(
-                    x: .value("t", sample.axis),
-                    yStart: .value("base", span.lowerBound),
-                    yEnd: .value("v", sample.value)
-                )
-                .foregroundStyle(JWChart.area(color))
-                .interpolationMethod(.monotone)
-                LineMark(x: .value("t", sample.axis), y: .value("v", sample.value))
-                    .foregroundStyle(color)
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
-            }
-            if let selected {
-                RuleMark(x: .value("t", selected.axis))
-                    .foregroundStyle(theme.text.opacity(0.85))
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartRuleWidth))
-                PointMark(x: .value("t", selected.axis), y: .value("v", selected.value))
-                    .foregroundStyle(theme.gold)
-                    .symbolSize(ForecastLayout.chartPointSize)
-            }
-        }
-        .chartYScale(domain: span)
-        .chartYAxisLabel(unit)
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
-        .modifier(SeriesScrubber(dates: axes, selection: selection))
-        }
-    }
-
-    /// One legend style for every chart with more than one line.
-    private func legend(_ keys: [(title: String, color: Color)]) -> some View {
-        HStack(spacing: ForecastLayout.legendSpacing) {
-            ForEach(keys, id: \.title) { key in
-                seriesKey(key.title, key.color)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func seriesKey(_ title: String, _ color: Color) -> some View {
-        HStack(spacing: ForecastLayout.spacingTight) {
-            Circle().fill(color).frame(width: ForecastLayout.legendDot, height: ForecastLayout.legendDot)
-            Text(title)
-                .font(ForecastType.legend)
-                .foregroundStyle(theme.text)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func chartDomain(_ values: [Double], includeZero: Bool) -> ClosedRange<Double> {
-        let finite = values.filter(\.isFinite)
-        guard let lo = finite.min(), let hi = finite.max() else { return 0...1 }
-        if includeZero {
-            return 0...max(hi * 1.12, 0.05)
-        }
-        let span = max(hi - lo, 1)
-        let pad = span * 0.22
-        return (lo - pad)...(hi + pad)
-    }
-
     private var forecastStatus: String? {
         if model.isLoading { return nil }
         if let message = model.errorMessage, !message.isEmpty { return message }
         if model.showsPlacePrompt { return nil }
         return "Forecast will appear here."
     }
+}
 
-    private func emptyLine(_ text: String) -> some View {
-        Text(text)
-            .font(ForecastType.detail)
-            .foregroundStyle(theme.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, ForecastLayout.spacingXS)
-            .accessibilityIdentifier("forecast-empty")
+// MARK: - Isolated 48-Hour Section
+
+private struct HourlyForecastSection<MenuContent: View>: View {
+    let rows: [HourRow]
+    let tides: TideSnapshot?
+    let skeleton: Bool
+    let forecastStatus: String?
+    let theme: JWPalette
+    let menuBuilder: (Binding<String>, String) -> MenuContent
+
+    @State private var mode = ForecastSeries.normalized(LaunchArgs.hourly)
+    @State private var selectedIndex: Int?
+    @State private var tideSelection: Date?
+    @State private var prepared = PreparedChartData.empty
+
+    var body: some View {
+        ForecastPanel(title: "48-Hour Forecast") {
+            if skeleton {
+                SeriesMenuSkeleton()
+            } else {
+                menuBuilder($mode, "48-hour chart")
+            }
+        } content: {
+            if skeleton {
+                HourlyForecastSkeleton().transition(.opacity)
+            } else if rows.isEmpty {
+                if let forecastStatus {
+                    ForecastEmptyLine(text: forecastStatus, theme: theme)
+                }
+            } else {
+                chartView
+                HourlyStrip(
+                    rows: rows,
+                    mode: mode,
+                    theme: theme,
+                    selectedIndex: mode == "tides" ? nil : selectedIndex,
+                    selectedTideDate: mode == "tides" ? tideSelection : nil,
+                    onSelectIndex: { idx in
+                        if mode == "tides" {
+                            if rows.indices.contains(idx) {
+                                tideSelection = rows[idx].axisDate
+                            }
+                        } else if selectedIndex != idx {
+                            selectedIndex = idx
+                        }
+                    }
+                )
+                .equatable()
+            }
+        }
+        .jwSkeletonFade(skeleton)
+        .onAppear {
+            if LaunchArgs.value("hourly") != nil { mode = ForecastSeries.normalized(LaunchArgs.hourly) }
+            rebuildPrepared()
+            applyLaunchScrub()
+        }
+        .onChange(of: mode) { _, _ in
+            selectedIndex = nil
+            tideSelection = nil
+            rebuildPrepared()
+            applyLaunchScrub()
+        }
+        .onChange(of: rows) { _, _ in
+            rebuildPrepared()
+            applyLaunchScrub()
+        }
+        .onChange(of: tides?.curve) { _, _ in
+            if mode == "tides" { rebuildPrepared() }
+        }
     }
 
-    private var hourlyScrubText: String? {
-        guard let axis = hourlySelection, let row = model.hourlyRows.first(where: { ForecastDates.sameHour($0.time, axis) }) else { return nil }
-        let when = ForecastDisplay.timeLabel(row.clock, stamp: row.time)
-        switch hourlyMode {
+    private func rebuildPrepared() {
+        prepared = PreparedChartData.buildHourly(rows: rows, mode: mode, tides: tides)
+    }
+
+    private func applyLaunchScrub() {
+        #if DEBUG
+        guard let index = LaunchArgs.scrubHour, rows.indices.contains(index) else { return }
+        if mode == "tides" {
+            let date = rows[index].axisDate
+            if tideSelection != date { tideSelection = date }
+        } else if selectedIndex != index {
+            selectedIndex = index
+        }
+        #endif
+    }
+
+    private var selectedReadout: String? {
+        if mode == "tides" {
+            guard let tideSelection, let point = nearestTide(tideSelection, in: prepared.tideCurve) else { return nil }
+            return ForecastDisplay.tideReadout(date: point.time, feet: point.value)
+        }
+        guard let idx = selectedIndex, rows.indices.contains(idx) else { return nil }
+        return hourlyScrubText(for: rows[idx])
+    }
+
+    private var selectedOverlayPoint: (date: Date, yValues: [Double])? {
+        if mode == "tides" {
+            guard let tideSelection, let point = nearestTide(tideSelection, in: prepared.tideCurve) else { return nil }
+            return (point.time, [point.value])
+        }
+        guard let idx = selectedIndex, rows.indices.contains(idx) else { return nil }
+        let row = rows[idx]
+        switch mode {
+        case "cloud":
+            return (row.axisDate, [row.cloudLow ?? 0, row.cloudMid ?? 0, row.cloudHigh ?? 0])
+        case "wind":
+            var ys = [row.wind ?? 0]
+            if let g = row.windGust { ys.append(g) }
+            return (row.axisDate, ys)
+        default:
+            return (row.axisDate, [prepared.singlePoints.indices.contains(idx) ? prepared.singlePoints[idx].value : 0])
+        }
+    }
+
+    @ViewBuilder
+    private var chartView: some View {
+        let overlayPoint = selectedOverlayPoint
+        let readout = selectedReadout
+        if mode == "tides", !prepared.tideCurve.isEmpty {
+            StaticTideChart(curve: prepared.tideCurve, hourly: true, domain: prepared.domain, theme: theme)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ForecastLayout.chartHeight)
+                .chartOverlay { proxy in
+                    ChartScrubOverlay(
+                        proxy: proxy,
+                        dates: prepared.axes,
+                        selectedDate: overlayPoint?.date,
+                        selectedYValues: overlayPoint?.yValues ?? [],
+                        readout: readout,
+                        legend: [],
+                        theme: theme,
+                        onSelectDate: { date in
+                            if tideSelection != date { tideSelection = date }
+                        },
+                        onSelectIndex: nil
+                    )
+                }
+                .accessibilityIdentifier("hourly-chart")
+        } else if mode == "cloud" {
+            StaticCloudChart(samples: prepared.cloudSamples, hourly: true, theme: theme)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ForecastLayout.chartHeight)
+                .chartOverlay { proxy in
+                    ChartScrubOverlay(
+                        proxy: proxy,
+                        dates: prepared.axes,
+                        selectedDate: overlayPoint?.date,
+                        selectedYValues: overlayPoint?.yValues ?? [],
+                        readout: readout,
+                        legend: [("Low", theme.cloudLow), ("Mid", theme.cloudMid), ("High", theme.cloudHigh)],
+                        theme: theme,
+                        onSelectDate: nil,
+                        onSelectIndex: { idx in if selectedIndex != idx { selectedIndex = idx } }
+                    )
+                }
+                .accessibilityIdentifier("hourly-chart")
+        } else if mode == "wind" {
+            StaticWindChart(samples: prepared.windSamples, hourly: true, domain: prepared.domain, theme: theme)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ForecastLayout.chartHeight)
+                .chartOverlay { proxy in
+                    ChartScrubOverlay(
+                        proxy: proxy,
+                        dates: prepared.axes,
+                        selectedDate: overlayPoint?.date,
+                        selectedYValues: overlayPoint?.yValues ?? [],
+                        readout: readout,
+                        legend: [("Speed", JWChart.wind), ("Gust", JWChart.orange)],
+                        theme: theme,
+                        onSelectDate: nil,
+                        onSelectIndex: { idx in if selectedIndex != idx { selectedIndex = idx } }
+                    )
+                }
+                .accessibilityIdentifier("hourly-chart")
+        } else {
+            StaticSingleSeriesChart(
+                samples: prepared.singlePoints,
+                series: mode,
+                hourly: true,
+                domain: prepared.domain,
+                unit: ForecastChartHelpers.seriesUnit(mode),
+                theme: theme
+            )
+            .equatable()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: ForecastLayout.chartHeight)
+            .chartOverlay { proxy in
+                ChartScrubOverlay(
+                    proxy: proxy,
+                    dates: prepared.axes,
+                    selectedDate: overlayPoint?.date,
+                    selectedYValues: overlayPoint?.yValues ?? [],
+                    readout: readout,
+                    legend: [],
+                    theme: theme,
+                    onSelectDate: nil,
+                    onSelectIndex: { idx in if selectedIndex != idx { selectedIndex = idx } }
+                )
+            }
+            .accessibilityIdentifier("hourly-chart")
+        }
+    }
+
+    private func hourlyScrubText(for row: HourRow) -> String {
+        let when = row.compactClock
+        switch mode {
         case "feelslike":
             return "\(when)  \(ForecastDisplay.temperature(row.feels))"
         case "precip":
@@ -541,10 +361,208 @@ struct ForecastView: View {
             return "\(when)  \(ForecastDisplay.temperature(row.temp))"
         }
     }
+}
 
-    private var dailyScrubText: String? {
-        guard let axis = dailySelection, let day = model.dailyRows.first(where: { ForecastDates.sameDay($0.date, axis) }) else { return nil }
-        switch dailySeries {
+// MARK: - Isolated 14-Day Section
+
+private struct DailyForecastSection<MenuContent: View>: View {
+    let days: [DayRow]
+    let tides: TideSnapshot?
+    let hasHourly: Bool
+    let skeleton: Bool
+    let theme: JWPalette
+    let menuBuilder: (Binding<String>, String) -> MenuContent
+
+    @State private var series = ForecastSeries.normalized(LaunchArgs.daily)
+    @State private var selectedIndex: Int?
+    @State private var tideSelection: Date?
+    @State private var prepared = PreparedChartData.empty
+
+    var body: some View {
+        ForecastPanel(title: "14-Day Forecast") {
+            if skeleton {
+                SeriesMenuSkeleton()
+            } else {
+                menuBuilder($series, "14-day chart")
+            }
+        } content: {
+            if skeleton {
+                DailyForecastSkeleton().transition(.opacity)
+            } else if days.isEmpty {
+                if hasHourly {
+                    ForecastEmptyLine(text: "Daily forecast will appear here.", theme: theme)
+                }
+            } else {
+                chartView
+                DailyDetailList(days: days, theme: theme)
+                    .equatable()
+            }
+        }
+        .jwSkeletonFade(skeleton)
+        .onAppear {
+            if LaunchArgs.value("daily") != nil { series = ForecastSeries.normalized(LaunchArgs.daily) }
+            rebuildPrepared()
+        }
+        .onChange(of: series) { _, _ in
+            selectedIndex = nil
+            tideSelection = nil
+            rebuildPrepared()
+        }
+        .onChange(of: days) { _, _ in
+            rebuildPrepared()
+        }
+        .onChange(of: tides?.curve) { _, _ in
+            if series == "tides" { rebuildPrepared() }
+        }
+    }
+
+    private func rebuildPrepared() {
+        prepared = PreparedChartData.buildDaily(days: days, series: series, tides: tides)
+    }
+
+    private var selectedReadout: String? {
+        if series == "tides" {
+            guard let tideSelection, let point = nearestTide(tideSelection, in: prepared.tideCurve) else { return nil }
+            return ForecastDisplay.tideReadout(date: point.time, feet: point.value)
+        }
+        guard let idx = selectedIndex, days.indices.contains(idx) else { return nil }
+        return dailyScrubText(for: days[idx])
+    }
+
+    private var selectedOverlayPoint: (date: Date, yValues: [Double])? {
+        if series == "tides" {
+            guard let tideSelection, let point = nearestTide(tideSelection, in: prepared.tideCurve) else { return nil }
+            return (point.time, [point.value])
+        }
+        guard let idx = selectedIndex, days.indices.contains(idx) else { return nil }
+        let day = days[idx]
+        switch series {
+        case "cloud":
+            return (day.axisDate, [day.cloudLowAvg, day.cloudMidAvg, day.cloudHighAvg])
+        case "wind":
+            var ys = [day.wind ?? 0]
+            if let g = day.gust { ys.append(g) }
+            return (day.axisDate, ys)
+        case "temp", "feelslike":
+            guard prepared.rangeSamples.indices.contains(idx) else { return nil }
+            let r = prepared.rangeSamples[idx]
+            return (day.axisDate, [r.high, r.low])
+        default:
+            return (day.axisDate, [prepared.singlePoints.indices.contains(idx) ? prepared.singlePoints[idx].value : 0])
+        }
+    }
+
+    @ViewBuilder
+    private var chartView: some View {
+        let overlayPoint = selectedOverlayPoint
+        let readout = selectedReadout
+        if series == "cloud" {
+            StaticCloudChart(samples: prepared.cloudSamples, hourly: false, theme: theme)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ForecastLayout.chartHeight)
+                .chartOverlay { proxy in
+                    ChartScrubOverlay(
+                        proxy: proxy,
+                        dates: prepared.axes,
+                        selectedDate: overlayPoint?.date,
+                        selectedYValues: overlayPoint?.yValues ?? [],
+                        readout: readout,
+                        legend: [("Low", theme.cloudLow), ("Mid", theme.cloudMid), ("High", theme.cloudHigh)],
+                        theme: theme,
+                        onSelectDate: nil,
+                        onSelectIndex: { idx in if selectedIndex != idx { selectedIndex = idx } }
+                    )
+                }
+                .accessibilityIdentifier("daily-chart")
+        } else if series == "tides", !prepared.tideCurve.isEmpty {
+            StaticTideChart(curve: prepared.tideCurve, hourly: false, domain: prepared.domain, theme: theme)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ForecastLayout.chartHeight)
+                .chartOverlay { proxy in
+                    ChartScrubOverlay(
+                        proxy: proxy,
+                        dates: prepared.axes,
+                        selectedDate: overlayPoint?.date,
+                        selectedYValues: overlayPoint?.yValues ?? [],
+                        readout: readout,
+                        legend: [],
+                        theme: theme,
+                        onSelectDate: { date in if tideSelection != date { tideSelection = date } },
+                        onSelectIndex: nil
+                    )
+                }
+                .accessibilityIdentifier("daily-chart")
+        } else if series == "wind" {
+            StaticWindChart(samples: prepared.windSamples, hourly: false, domain: prepared.domain, theme: theme)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ForecastLayout.chartHeight)
+                .chartOverlay { proxy in
+                    ChartScrubOverlay(
+                        proxy: proxy,
+                        dates: prepared.axes,
+                        selectedDate: overlayPoint?.date,
+                        selectedYValues: overlayPoint?.yValues ?? [],
+                        readout: readout,
+                        legend: [("Speed", JWChart.wind), ("Gust", JWChart.orange)],
+                        theme: theme,
+                        onSelectDate: nil,
+                        onSelectIndex: { idx in if selectedIndex != idx { selectedIndex = idx } }
+                    )
+                }
+                .accessibilityIdentifier("daily-chart")
+        } else if series == "temp" || series == "feelslike" {
+            StaticRangeChart(samples: prepared.rangeSamples, series: series, hourly: false, domain: prepared.domain, theme: theme)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ForecastLayout.chartHeight)
+                .chartOverlay { proxy in
+                    ChartScrubOverlay(
+                        proxy: proxy,
+                        dates: prepared.axes,
+                        selectedDate: overlayPoint?.date,
+                        selectedYValues: overlayPoint?.yValues ?? [],
+                        readout: readout,
+                        legend: [("High", JWChart.high(series)), ("Low", JWChart.low(series))],
+                        theme: theme,
+                        onSelectDate: nil,
+                        onSelectIndex: { idx in if selectedIndex != idx { selectedIndex = idx } }
+                    )
+                }
+                .accessibilityIdentifier("daily-chart")
+        } else {
+            StaticSingleSeriesChart(
+                samples: prepared.singlePoints,
+                series: series,
+                hourly: false,
+                domain: prepared.domain,
+                unit: ForecastChartHelpers.seriesUnit(series),
+                theme: theme
+            )
+            .equatable()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: ForecastLayout.chartHeight)
+            .chartOverlay { proxy in
+                ChartScrubOverlay(
+                    proxy: proxy,
+                    dates: prepared.axes,
+                    selectedDate: overlayPoint?.date,
+                    selectedYValues: overlayPoint?.yValues ?? [],
+                    readout: readout,
+                    legend: [],
+                    theme: theme,
+                    onSelectDate: nil,
+                    onSelectIndex: { idx in if selectedIndex != idx { selectedIndex = idx } }
+                )
+            }
+            .accessibilityIdentifier("daily-chart")
+        }
+    }
+
+    private func dailyScrubText(for day: DayRow) -> String {
+        switch series {
         case "temp":
             return "\(day.label)  H \(ForecastDisplay.temperature(day.high))  L \(ForecastDisplay.temperature(day.low))"
         case "feelslike":
@@ -573,56 +591,128 @@ struct ForecastView: View {
             return "\(day.label)  \(ForecastDisplay.temperature(day.high))"
         }
     }
+}
 
-    private func tideReadout(_ date: Date?, curve: [TideExtreme]) -> String? {
-        guard let date, let point = nearestTide(date, in: curve) else { return nil }
-        return ForecastDisplay.tideReadout(date: point.time, feet: point.value)
-    }
+private func nearestTide(_ date: Date, in curve: [TideExtreme]) -> TideExtreme? {
+    curve.min { abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date)) }
+}
 
-    private func nearestTide(_ date: Date, in curve: [TideExtreme]) -> TideExtreme? {
-        curve.min { abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date)) }
-    }
+// MARK: - Prepared Chart Data (built only on data/mode change)
 
-    private func seriesUnit(_ series: String) -> String {
-        switch series {
-        case "precip", "snow": return "in"
-        case "wind": return "mph"
-        case "uv": return "UV"
-        case "humidity", "cloud", "brightness": return "%"
-        case "pressure": return "inHg"
-        case "niceweather": return "Score"
-        case "tides": return "ft"
-        case "moon": return "%"
-        default: return "°F"
+private struct PreparedChartData: Equatable {
+    var singlePoints: [PlotPoint] = []
+    var windSamples: [WindSample] = []
+    var rangeSamples: [RangeSample] = []
+    var cloudSamples: [CloudSample] = []
+    var tideCurve: [TideExtreme] = []
+    var axes: [Date] = []
+    var domain: ClosedRange<Double> = 0...1
+
+    static let empty = PreparedChartData()
+
+    static func buildHourly(rows: [HourRow], mode: String, tides: TideSnapshot?) -> PreparedChartData {
+        guard !rows.isEmpty else { return .empty }
+        if mode == "tides", let tides {
+            let curve = Array(tides.curve.prefix(192))
+            let span = ForecastChartHelpers.chartDomain(curve.map(\.value), includeZero: false)
+            return PreparedChartData(tideCurve: curve, axes: curve.map(\.time), domain: span)
         }
-    }
-
-    private var hourlyPoints: [PlotPoint] {
-        model.hourlyRows.map { row in
-            PlotPoint(id: "h\(row.id)", axis: ForecastDates.hour(row.time), value: hourlyValue(row))
+        if mode == "cloud" {
+            let samples = rows.flatMap { row in
+                [
+                    CloudSample(id: "\(row.id)-low", axis: row.axisDate, label: row.clock, series: "Low", value: row.cloudLow ?? 0),
+                    CloudSample(id: "\(row.id)-mid", axis: row.axisDate, label: row.clock, series: "Mid", value: row.cloudMid ?? 0),
+                    CloudSample(id: "\(row.id)-high", axis: row.axisDate, label: row.clock, series: "High", value: row.cloudHigh ?? 0)
+                ]
+            }
+            return PreparedChartData(cloudSamples: samples, axes: rows.map(\.axisDate), domain: 0...100)
         }
-    }
-
-    private var dailyPoints: [PlotPoint] {
-        model.dailyRows.map { day in
-            PlotPoint(id: "d\(day.id)", axis: ForecastDates.day(day.date), value: dailyValue(day))
+        if mode == "wind" {
+            let samples = rows.map { row in
+                WindSample(id: "h\(row.id)", axis: row.axisDate, speed: row.wind ?? 0, gust: row.windGust ?? 0)
+            }
+            let span = ForecastChartHelpers.chartDomain(samples.flatMap { sample -> [Double] in
+                var v = [sample.speed]
+                if let g = sample.gust { v.append(g) }
+                return v
+            }, includeZero: true)
+            return PreparedChartData(windSamples: samples, axes: rows.map(\.axisDate), domain: span)
         }
-    }
-
-    private var dailyRangeSamples: [RangeSample] {
-        let feels = dailySeries == "feelslike"
-        return model.dailyRows.map { day in
-            RangeSample(
-                id: "r\(day.id)",
-                axis: ForecastDates.day(day.date),
-                high: (feels ? day.feelsHigh : day.high) ?? 0,
-                low: (feels ? day.feelsLow : day.low) ?? 0
-            )
+        let points = rows.map { row in
+            PlotPoint(id: "h\(row.id)", axis: row.axisDate, value: hourlyValue(row, mode: mode))
         }
+        let yDomain: ClosedRange<Double>? = {
+            switch mode {
+            case "humidity", "brightness", "moon": return 0...100
+            case "niceweather": return 0...10
+            case "uv": return 0...max(1, rows.map { $0.uv ?? 0 }.max() ?? 1)
+            default: return nil
+            }
+        }()
+        let includeZero = yDomain?.lowerBound == 0 || mode == "precip" || mode == "snow" || mode == "wind"
+        let span = yDomain ?? ForecastChartHelpers.chartDomain(points.map(\.value), includeZero: includeZero)
+        return PreparedChartData(singlePoints: points, axes: rows.map(\.axisDate), domain: span)
     }
 
-    private func hourlyValue(_ row: HourRow) -> Double {
-        switch hourlyMode {
+    static func buildDaily(days: [DayRow], series: String, tides: TideSnapshot?) -> PreparedChartData {
+        guard !days.isEmpty else { return .empty }
+        if series == "tides", let tides {
+            let curve = tides.curve
+            let span = ForecastChartHelpers.chartDomain(curve.map(\.value), includeZero: false)
+            return PreparedChartData(tideCurve: curve, axes: curve.map(\.time), domain: span)
+        }
+        if series == "cloud" {
+            let samples = days.flatMap { day in
+                [
+                    CloudSample(id: "\(day.id)-low", axis: day.axisDate, label: day.label, series: "Low", value: day.cloudLowAvg),
+                    CloudSample(id: "\(day.id)-mid", axis: day.axisDate, label: day.label, series: "Mid", value: day.cloudMidAvg),
+                    CloudSample(id: "\(day.id)-high", axis: day.axisDate, label: day.label, series: "High", value: day.cloudHighAvg)
+                ]
+            }
+            return PreparedChartData(cloudSamples: samples, axes: days.map(\.axisDate), domain: 0...100)
+        }
+        if series == "wind" {
+            let samples = days.map { day in
+                WindSample(id: "d\(day.id)", axis: day.axisDate, speed: day.wind ?? 0, gust: day.gust)
+            }
+            let span = ForecastChartHelpers.chartDomain(samples.flatMap { sample -> [Double] in
+                var v = [sample.speed]
+                if let g = sample.gust { v.append(g) }
+                return v
+            }, includeZero: true)
+            return PreparedChartData(windSamples: samples, axes: days.map(\.axisDate), domain: span)
+        }
+        if series == "temp" || series == "feelslike" {
+            let feels = series == "feelslike"
+            let samples = days.map { day in
+                RangeSample(
+                    id: "r\(day.id)",
+                    axis: day.axisDate,
+                    high: (feels ? day.feelsHigh : day.high) ?? 0,
+                    low: (feels ? day.feelsLow : day.low) ?? 0
+                )
+            }
+            let span = ForecastChartHelpers.chartDomain(samples.flatMap { [$0.high, $0.low] }, includeZero: false)
+            return PreparedChartData(rangeSamples: samples, axes: days.map(\.axisDate), domain: span)
+        }
+        let points = days.map { day in
+            PlotPoint(id: "d\(day.id)", axis: day.axisDate, value: dailyValue(day, series: series))
+        }
+        let yDomain: ClosedRange<Double>? = {
+            switch series {
+            case "humidity", "brightness", "moon": return 0...100
+            case "niceweather": return 0...10
+            case "uv": return 0...max(1, days.map { $0.uv ?? 0 }.max() ?? 1)
+            default: return nil
+            }
+        }()
+        let includeZero = yDomain?.lowerBound == 0 || series == "precip" || series == "snow" || series == "wind"
+        let span = yDomain ?? ForecastChartHelpers.chartDomain(points.map(\.value), includeZero: includeZero)
+        return PreparedChartData(singlePoints: points, axes: days.map(\.axisDate), domain: span)
+    }
+
+    private static func hourlyValue(_ row: HourRow, mode: String) -> Double {
+        switch mode {
         case "feelslike": return row.feels ?? 0
         case "precip": return row.precip ?? 0
         case "snow": return row.snow ?? 0
@@ -636,8 +726,8 @@ struct ForecastView: View {
         }
     }
 
-    private func dailyValue(_ day: DayRow) -> Double {
-        switch dailySeries {
+    private static func dailyValue(_ day: DayRow, series: String) -> Double {
+        switch series {
         case "precip": return day.precip ?? 0
         case "snow": return day.snowSum
         case "uv": return day.uv ?? 0
@@ -649,68 +739,198 @@ struct ForecastView: View {
         default: return day.high ?? 0
         }
     }
+}
 
-    private var hourlyYDomain: ClosedRange<Double>? {
-        switch hourlyMode {
-        case "humidity", "brightness", "moon": return 0...100
-        case "niceweather": return 0...10
-        case "uv": return 0...max(1, model.hourlyRows.map { $0.uv ?? 0 }.max() ?? 1)
-        default: return nil
+private enum ForecastChartHelpers {
+    static func chartDomain(_ values: [Double], includeZero: Bool) -> ClosedRange<Double> {
+        let finite = values.filter(\.isFinite)
+        guard let lo = finite.min(), let hi = finite.max() else { return 0...1 }
+        if includeZero {
+            return 0...max(hi * 1.12, 0.05)
         }
+        let span = max(hi - lo, 1)
+        let pad = span * 0.22
+        return (lo - pad)...(hi + pad)
     }
 
-    private var dailyYDomain: ClosedRange<Double>? {
-        switch dailySeries {
-        case "humidity", "brightness", "moon": return 0...100
-        case "niceweather": return 0...10
-        case "uv": return 0...max(1, model.dailyRows.map { $0.uv ?? 0 }.max() ?? 1)
-        default: return nil
+    static func seriesUnit(_ series: String) -> String {
+        switch series {
+        case "precip", "snow": return "in"
+        case "wind": return "mph"
+        case "uv": return "UV"
+        case "humidity", "cloud", "brightness": return "%"
+        case "pressure": return "inHg"
+        case "niceweather": return "Score"
+        case "tides": return "ft"
+        case "moon": return "%"
+        default: return "°F"
         }
     }
+}
 
-    private var hourlyCloudSamples: [CloudSample] {
-        model.hourlyRows.flatMap { row in
-            [
-                CloudSample(id: "\(row.id)-low", axis: ForecastDates.hour(row.time), label: row.clock, series: "Low", value: row.cloudLow ?? 0),
-                CloudSample(id: "\(row.id)-mid", axis: ForecastDates.hour(row.time), label: row.clock, series: "Mid", value: row.cloudMid ?? 0),
-                CloudSample(id: "\(row.id)-high", axis: ForecastDates.hour(row.time), label: row.clock, series: "High", value: row.cloudHigh ?? 0)
-            ]
-        }
+// MARK: - Static Equatable Chart Subviews (never re-evaluated during scrub)
+
+private struct StaticSingleSeriesChart: View, Equatable {
+    let samples: [PlotPoint]
+    let series: String
+    let hourly: Bool
+    let domain: ClosedRange<Double>
+    let unit: String
+    let theme: JWPalette
+
+    static func == (lhs: StaticSingleSeriesChart, rhs: StaticSingleSeriesChart) -> Bool {
+        lhs.samples == rhs.samples
+            && lhs.series == rhs.series
+            && lhs.hourly == rhs.hourly
+            && lhs.domain == rhs.domain
+            && lhs.unit == rhs.unit
     }
 
-    private var dailyCloudSamples: [CloudSample] {
-        model.dailyRows.flatMap { day in
-            [
-                CloudSample(id: "\(day.id)-low", axis: ForecastDates.day(day.date), label: day.label, series: "Low", value: day.cloudLowAvg),
-                CloudSample(id: "\(day.id)-mid", axis: ForecastDates.day(day.date), label: day.label, series: "Mid", value: day.cloudMidAvg),
-                CloudSample(id: "\(day.id)-high", axis: ForecastDates.day(day.date), label: day.label, series: "High", value: day.cloudHighAvg)
-            ]
+    var body: some View {
+        let color = JWChart.line(series)
+        Chart {
+            ForEach(samples) { sample in
+                AreaMark(
+                    x: .value("t", sample.axis),
+                    yStart: .value("base", domain.lowerBound),
+                    yEnd: .value("v", sample.value)
+                )
+                .foregroundStyle(JWChart.area(color))
+                .interpolationMethod(.monotone)
+                LineMark(x: .value("t", sample.axis), y: .value("v", sample.value))
+                    .foregroundStyle(color)
+                    .interpolationMethod(.monotone)
+                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+            }
         }
+        .chartLegend(.hidden)
+        .chartYScale(domain: domain)
+        .chartYAxisLabel(unit)
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+    }
+}
+
+private struct StaticRangeChart: View, Equatable {
+    let samples: [RangeSample]
+    let series: String
+    let hourly: Bool
+    let domain: ClosedRange<Double>
+    let theme: JWPalette
+
+    static func == (lhs: StaticRangeChart, rhs: StaticRangeChart) -> Bool {
+        lhs.samples == rhs.samples
+            && lhs.series == rhs.series
+            && lhs.hourly == rhs.hourly
+            && lhs.domain == rhs.domain
     }
 
-    private func cloudChart(samples: [CloudSample], hourly: Bool, selection: Binding<Date?>, readout: String?) -> some View {
-        let axes = ForecastDates.unique(samples.map(\.axis))
-        let selectedAxis = selection.wrappedValue
-        let selected = samples.filter { $0.axis == selectedAxis }
-        return fittedChart(readout: readout, legend: [("Low", theme.cloudLow), ("Mid", theme.cloudMid), ("High", theme.cloudHigh)]) {
-            Chart {
+    var body: some View {
+        let highColor = JWChart.high(series)
+        let lowColor = JWChart.low(series)
+        Chart {
+            ForEach(samples) { sample in
+                AreaMark(
+                    x: .value("t", sample.axis),
+                    yStart: .value("base", domain.lowerBound),
+                    yEnd: .value("high", sample.high)
+                )
+                .foregroundStyle(by: .value("band", "HighFill"))
+                .interpolationMethod(.monotone)
+            }
+            ForEach(samples) { sample in
+                AreaMark(
+                    x: .value("t", sample.axis),
+                    yStart: .value("base", domain.lowerBound),
+                    yEnd: .value("low", sample.low)
+                )
+                .foregroundStyle(by: .value("band", "LowFill"))
+                .interpolationMethod(.monotone)
+            }
+            ForEach(samples) { sample in
+                LineMark(x: .value("t", sample.axis), y: .value("high", sample.high))
+                    .foregroundStyle(by: .value("series", "High"))
+                    .interpolationMethod(.monotone)
+                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+                LineMark(x: .value("t", sample.axis), y: .value("low", sample.low))
+                    .foregroundStyle(by: .value("series", "Low"))
+                    .interpolationMethod(.monotone)
+                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+            }
+        }
+        .chartLegend(.hidden)
+        .chartYScale(domain: domain)
+        .chartForegroundStyleScale([
+            "HighFill": highColor.opacity(0.22),
+            "LowFill": lowColor.opacity(0.18),
+            "High": highColor,
+            "Low": lowColor
+        ])
+        .chartYAxisLabel("°F")
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+    }
+}
+
+private struct StaticWindChart: View, Equatable {
+    let samples: [WindSample]
+    let hourly: Bool
+    let domain: ClosedRange<Double>
+    let theme: JWPalette
+
+    static func == (lhs: StaticWindChart, rhs: StaticWindChart) -> Bool {
+        lhs.samples == rhs.samples && lhs.hourly == rhs.hourly && lhs.domain == rhs.domain
+    }
+
+    var body: some View {
+        Chart {
+            ForEach(samples) { sample in
+                AreaMark(
+                    x: .value("t", sample.axis),
+                    yStart: .value("base", domain.lowerBound),
+                    yEnd: .value("mph", sample.speed)
+                )
+                .foregroundStyle(JWChart.area(JWChart.wind))
+                .interpolationMethod(.monotone)
+                LineMark(x: .value("t", sample.axis), y: .value("mph", sample.speed))
+                    .foregroundStyle(by: .value("series", "Speed"))
+                    .interpolationMethod(.monotone)
+                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+            }
+            ForEach(samples) { sample in
+                if let gust = sample.gust {
+                    LineMark(x: .value("t", sample.axis), y: .value("mph", gust))
+                        .foregroundStyle(by: .value("series", "Gust"))
+                        .interpolationMethod(.monotone)
+                        .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+                }
+            }
+        }
+        .chartLegend(.hidden)
+        .chartYScale(domain: domain)
+        .chartForegroundStyleScale(["Speed": JWChart.wind, "Gust": JWChart.orange])
+        .chartYAxisLabel("mph")
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+    }
+}
+
+private struct StaticCloudChart: View, Equatable {
+    let samples: [CloudSample]
+    let hourly: Bool
+    let theme: JWPalette
+
+    static func == (lhs: StaticCloudChart, rhs: StaticCloudChart) -> Bool {
+        lhs.samples == rhs.samples && lhs.hourly == rhs.hourly
+    }
+
+    var body: some View {
+        Chart {
             ForEach(samples) { sample in
                 LineMark(x: .value("t", sample.axis), y: .value("%", sample.value))
                     .foregroundStyle(by: .value("Layer", sample.series))
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
             }
-            if let selectedAxis, !selected.isEmpty {
-                RuleMark(x: .value("t", selectedAxis))
-                    .foregroundStyle(theme.text.opacity(0.85))
-                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartRuleWidth))
-                ForEach(selected) { sample in
-                    PointMark(x: .value("t", sample.axis), y: .value("%", sample.value))
-                        .foregroundStyle(theme.gold)
-                        .symbolSize(ForecastLayout.chartPointSize)
-                }
-            }
         }
+        .chartLegend(.hidden)
         .chartForegroundStyleScale([
             "Low": theme.cloudLow,
             "Mid": theme.cloudMid,
@@ -719,46 +939,207 @@ struct ForecastView: View {
         .chartYScale(domain: 0...100)
         .chartYAxisLabel("%")
         .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
-        .modifier(SeriesScrubber(dates: axes, selection: selection))
+    }
+}
+
+private struct StaticTideChart: View, Equatable {
+    let curve: [TideExtreme]
+    let hourly: Bool
+    let domain: ClosedRange<Double>
+    let theme: JWPalette
+
+    static func == (lhs: StaticTideChart, rhs: StaticTideChart) -> Bool {
+        lhs.curve == rhs.curve && lhs.hourly == rhs.hourly && lhs.domain == rhs.domain
+    }
+
+    var body: some View {
+        Chart {
+            ForEach(curve) { point in
+                AreaMark(
+                    x: .value("t", point.time),
+                    yStart: .value("base", domain.lowerBound),
+                    yEnd: .value("ft", point.value)
+                )
+                .foregroundStyle(JWChart.area(JWChart.tide))
+                .interpolationMethod(.monotone)
+                LineMark(x: .value("t", point.time), y: .value("ft", point.value))
+                    .foregroundStyle(JWChart.tide)
+                    .interpolationMethod(.monotone)
+                    .lineStyle(StrokeStyle(lineWidth: ForecastLayout.chartLineWidth, lineCap: .round))
+            }
+        }
+        .chartLegend(.hidden)
+        .chartYScale(domain: domain)
+        .chartYAxisLabel("ft")
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+    }
+}
+
+// MARK: - Lightweight Live Scrub Overlay (draws rule, dot, and badge without touching Chart)
+
+private struct ChartScrubOverlay: View {
+    let proxy: ChartProxy
+    let dates: [Date]
+    let selectedDate: Date?
+    let selectedYValues: [Double]
+    let readout: String?
+    let legend: [(title: String, color: Color)]
+    let theme: JWPalette
+    let onSelectDate: ((Date) -> Void)?
+    let onSelectIndex: ((Int) -> Void)?
+
+    private static let dotDiameter: CGFloat = 9.4
+
+    var body: some View {
+        GeometryReader { geo in
+            let plotRect = proxy.plotFrame.map { geo[$0] } ?? geo.frame(in: .local)
+            ZStack(alignment: .topLeading) {
+                ChartScrubSurface { x in
+                    guard !dates.isEmpty, plotRect.width > 0 else { return }
+                    let localX = x - plotRect.minX
+                    if let onSelectDate {
+                        if let date: Date = proxy.value(atX: localX) {
+                            onSelectDate(date)
+                        }
+                    } else if let onSelectIndex {
+                        if let date: Date = proxy.value(atX: localX),
+                           let idx = ForecastStripSync.nearestIndex(to: date, dates: dates) {
+                            onSelectIndex(idx)
+                        } else {
+                            let idx = ForecastScrub.nearestIndex(x: localX, plotMinX: 0, plotWidth: plotRect.width, count: dates.count)
+                            onSelectIndex(idx)
+                        }
+                    }
+                }
+
+                if let selectedDate,
+                   let posX = proxy.position(forX: selectedDate),
+                   posX.isFinite,
+                   plotRect.width > 0 {
+                    let clampedX = min(max(posX, 0), plotRect.width)
+                    let screenX = plotRect.minX + clampedX
+                    Rectangle()
+                        .fill(theme.text.opacity(0.85))
+                        .frame(width: ForecastLayout.chartRuleWidth, height: plotRect.height)
+                        .position(x: screenX, y: plotRect.midY)
+                        .allowsHitTesting(false)
+
+                    ForEach(Array(selectedYValues.enumerated()), id: \.offset) { _, yVal in
+                        if let posY = proxy.position(forY: yVal), posY.isFinite {
+                            let clampedY = min(max(posY, 0), plotRect.height)
+                            Circle()
+                                .fill(theme.gold)
+                                .frame(width: Self.dotDiameter, height: Self.dotDiameter)
+                                .position(x: screenX, y: plotRect.minY + clampedY)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+
+                chartBadge
+                    .padding(.leading, ForecastLayout.badgeLeading)
+                    .padding(.top, ForecastLayout.spacingXS)
+                    .padding(.trailing, ForecastLayout.spacingS)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
+    @ViewBuilder
+    private var chartBadge: some View {
+        if let readout {
+            Text(readout)
+                .font(ForecastType.readout)
+                .monospacedDigit()
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .padding(.horizontal, ForecastLayout.pillPaddingH)
+                .padding(.vertical, ForecastLayout.pillPaddingV)
+                .jwInsetTile()
+                .accessibilityAddTraits(.updatesFrequently)
+        } else if !legend.isEmpty {
+            HStack(spacing: ForecastLayout.legendSpacing) {
+                ForEach(legend, id: \.title) { key in
+                    HStack(spacing: ForecastLayout.spacingTight) {
+                        Circle().fill(key.color).frame(width: ForecastLayout.legendDot, height: ForecastLayout.legendDot)
+                        Text(key.title)
+                            .font(ForecastType.legend)
+                            .foregroundStyle(theme.text)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, ForecastLayout.pillPaddingH)
+            .padding(.vertical, ForecastLayout.pillPaddingV)
+            .jwInsetTile()
+        }
+    }
 }
+
+private struct ForecastEmptyLine: View {
+    let text: String
+    let theme: JWPalette
+
+    var body: some View {
+        Text(text)
+            .font(ForecastType.detail)
+            .foregroundStyle(theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, ForecastLayout.spacingXS)
+            .accessibilityIdentifier("forecast-empty")
+    }
+}
+
+// MARK: - Hourly Strip
 
 /// Hour chips under the 48-hour chart. Scrubbing the chart centers the matching
 /// chip; dragging the strip moves the chart's rule to the chip in the middle.
-private struct HourlyStrip: View {
+private struct HourlyStrip: View, Equatable {
     let rows: [HourRow]
     let mode: String
     let theme: JWPalette
-    @Binding var selection: Date?
+    let selectedIndex: Int?
+    let selectedTideDate: Date?
+    let onSelectIndex: (Int) -> Void
+
     @ScaledMetric(relativeTo: .footnote) private var chipWidth = ForecastLayout.hourChipWidth
     @ScaledMetric(relativeTo: .footnote) private var wideChipWidth = ForecastLayout.hourChipWideWidth
     @State private var viewport: CGFloat = 0
     @State private var centeredID: Int?
+    @State private var lastCenteredTargetID: Int?
     @State private var ignoreStripUntil = Date.distantPast
     @State private var stripOwnsSelection = false
     @State private var userMovedStrip = false
-    /// Parsed once per strip, index-aligned with `rows`.
-    private let hourDates: [Date]
 
-    init(rows: [HourRow], mode: String, theme: JWPalette, selection: Binding<Date?>) {
-        self.rows = rows
-        self.mode = mode
-        self.theme = theme
-        self._selection = selection
-        self.hourDates = rows.map { ForecastDates.hour($0.time) }
+    static func == (lhs: HourlyStrip, rhs: HourlyStrip) -> Bool {
+        lhs.rows == rhs.rows
+            && lhs.mode == rhs.mode
+            && lhs.selectedIndex == rhs.selectedIndex
+            && lhs.selectedTideDate == rhs.selectedTideDate
+    }
+
+    private var activeIndex: Int? {
+        if let selectedIndex { return selectedIndex }
+        if let selectedTideDate {
+            return rows.indices.min { lhs, rhs in
+                abs(rows[lhs].axisDate.timeIntervalSince(selectedTideDate)) < abs(rows[rhs].axisDate.timeIntervalSince(selectedTideDate))
+            }
+        }
+        return nil
     }
 
     var body: some View {
-        let selectedIndex = selection.flatMap { ForecastStripSync.nearestIndex(to: $0, dates: hourDates) }
+        let active = activeIndex
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: ForecastLayout.rowSpacing) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         let previous = index > 0 ? rows[index - 1] : nil
-                        let selected = selectedIndex == index
-                        chip(row, previous: previous, emphasized: selected || (selectedIndex == nil && index == 0), selected: selected)
+                        let selected = active == index
+                        chip(row, previous: previous, emphasized: selected || (active == nil && index == 0), selected: selected)
                             .id(row.id)
                     }
                 }
@@ -784,34 +1165,41 @@ private struct HourlyStrip: View {
             )
             .onChange(of: centeredID) { _, id in
                 guard userMovedStrip, Date() >= ignoreStripUntil, viewport > 0, let id,
-                      let index = rows.firstIndex(where: { $0.id == id }), hourDates.indices.contains(index) else { return }
-                let axis = hourDates[index]
-                guard selection.map({ abs($0.timeIntervalSince(axis)) > 30 }) ?? true else { return }
+                      let index = rows.firstIndex(where: { $0.id == id }) else { return }
+                guard active != index else { return }
+                lastCenteredTargetID = id
                 stripOwnsSelection = true
-                selection = axis
+                onSelectIndex(index)
             }
-            .onChange(of: selection) { _, date in
+            .onChange(of: active) { _, nextIdx in
                 if stripOwnsSelection {
                     stripOwnsSelection = false
                     return
                 }
-                center(date, with: proxy)
+                center(index: nextIdx, with: proxy, forceAsync: false)
             }
             .onChange(of: viewport) { _, width in
                 guard width > 0 else { return }
-                center(selection, with: proxy)
+                center(index: active, with: proxy, forceAsync: true)
             }
-            .onAppear { center(selection, with: proxy) }
+            .onAppear { center(index: active, with: proxy, forceAsync: true) }
         }
     }
 
-    private func center(_ date: Date?, with proxy: ScrollViewProxy) {
-        guard let date, let index = ForecastStripSync.nearestIndex(to: date, dates: hourDates) else { return }
+    private func center(index: Int?, with proxy: ScrollViewProxy, forceAsync: Bool) {
+        guard let index, rows.indices.contains(index) else {
+            lastCenteredTargetID = nil
+            return
+        }
         let id = rows[index].id
+        if !forceAsync && lastCenteredTargetID == id { return }
+        lastCenteredTargetID = id
         ignoreStripUntil = Date().addingTimeInterval(0.45)
         proxy.scrollTo(id, anchor: .center)
-        DispatchQueue.main.async {
-            proxy.scrollTo(id, anchor: .center)
+        if forceAsync {
+            DispatchQueue.main.async {
+                proxy.scrollTo(id, anchor: .center)
+            }
         }
     }
 
@@ -836,7 +1224,7 @@ private struct HourlyStrip: View {
 
     private func chip(_ row: HourRow, previous: HourRow?, emphasized: Bool, selected: Bool) -> some View {
         let markDay = ForecastDisplay.marksNewDay(stamp: row.time, previous: previous?.time)
-        let clock = ForecastDisplay.chipClock(clock: row.clock, stamp: row.time, markDay: markDay)
+        let clock = ForecastDisplay.chipClock(clock: row.compactClock, stamp: row.time, markDay: markDay)
         let reading = chipReading(row)
         return VStack(spacing: ForecastLayout.spacingTight) {
             Text(clock)
@@ -899,7 +1287,7 @@ private struct HourlyStrip: View {
 
     private func chipReading(_ row: HourRow) -> (primary: String, secondary: String?, spoken: String) {
         let when = ForecastDisplay.chipClock(
-            clock: row.clock,
+            clock: row.compactClock,
             stamp: row.time,
             markDay: true
         )
@@ -949,6 +1337,8 @@ private struct HourlyStrip: View {
     }
 }
 
+// MARK: - Lazy 14-Day List
+
 private struct DailyDetailList: View, Equatable {
     let days: [DayRow]
     let theme: JWPalette
@@ -964,13 +1354,29 @@ private struct DailyDetailList: View, Equatable {
     }
 
     var body: some View {
-        VStack(spacing: ForecastLayout.rowSpacing) {
-            let span = temperatureSpan
+        let span = temperatureSpan
+        let stackedLayout = typeSize >= .accessibility1
+        LazyVStack(spacing: ForecastLayout.rowSpacing) {
             ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
                 if index > 0, index.isMultiple(of: 7) {
                     weekSeparator(index / 7 + 1)
                 }
-                dayCard(day, span: span)
+                DailyDayCard(
+                    day: day,
+                    span: span,
+                    expanded: expandedID == day.id,
+                    stackedLayout: stackedLayout,
+                    dayColumnWidth: dayColumnWidth,
+                    precipColumnWidth: precipColumnWidth,
+                    tempColumnWidth: tempColumnWidth,
+                    theme: theme,
+                    onToggle: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            expandedID = (expandedID == day.id) ? nil : day.id
+                        }
+                    }
+                )
+                .equatable()
             }
         }
         .onChange(of: days.map(\.id), initial: true) { _, ids in
@@ -999,28 +1405,50 @@ private struct DailyDetailList: View, Equatable {
         .padding(.horizontal, ForecastLayout.spacingXS)
         .accessibilityElement(children: .combine)
     }
+}
 
-    private func dayCard(_ day: DayRow, span: ClosedRange<Double>) -> some View {
-        let expanded = expandedID == day.id
-        return VStack(alignment: .leading, spacing: ForecastLayout.tileStackSpacing) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    expandedID = expanded ? nil : day.id
-                }
-            } label: {
-                ViewThatFits(in: .horizontal) {
-                    columns(day, span: span, expanded: expanded)
-                    stacked(day, span: span, expanded: expanded)
+private struct DailyDayCard: View, Equatable {
+    let day: DayRow
+    let span: ClosedRange<Double>
+    let expanded: Bool
+    let stackedLayout: Bool
+    let dayColumnWidth: CGFloat
+    let precipColumnWidth: CGFloat
+    let tempColumnWidth: CGFloat
+    let theme: JWPalette
+    let onToggle: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    static func == (lhs: DailyDayCard, rhs: DailyDayCard) -> Bool {
+        lhs.day == rhs.day
+            && lhs.span == rhs.span
+            && lhs.expanded == rhs.expanded
+            && lhs.stackedLayout == rhs.stackedLayout
+            && lhs.dayColumnWidth == rhs.dayColumnWidth
+            && lhs.precipColumnWidth == rhs.precipColumnWidth
+            && lhs.tempColumnWidth == rhs.tempColumnWidth
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ForecastLayout.tileStackSpacing) {
+            Button(action: onToggle) {
+                Group {
+                    if stackedLayout {
+                        stacked
+                    } else {
+                        columns
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(summarySpoken(day, expanded: expanded))
+            .accessibilityLabel(summarySpoken)
             .accessibilityHint(expanded ? "Hides the rest of this day" : "Shows the rest of this day")
             .accessibilityIdentifier("forecast-day-header")
 
             if expanded {
-                dayDetail(day)
+                dayDetail
                     .accessibilityIdentifier("forecast-day-detail")
             }
         }
@@ -1030,49 +1458,45 @@ private struct DailyDetailList: View, Equatable {
         .jwInsetTile()
     }
 
-    /// Fixed columns: day, icon, precip, low, range bar, high, chevron. Every
-    /// column but the bar has a set width, so rows line up and all rows pick
-    /// the same layout from `ViewThatFits`.
-    private func columns(_ day: DayRow, span: ClosedRange<Double>, expanded: Bool) -> some View {
+    private var columns: some View {
         HStack(alignment: .center, spacing: ForecastLayout.dayColumnSpacing) {
-            dateBlock(day)
+            dateBlock
                 .frame(width: dayColumnWidth, alignment: .leading)
-            dayIcon(day)
-            precipCue(day)
+            dayIcon
+            precipCue
                 .frame(width: precipColumnWidth, alignment: .leading)
-            lowLabel(day)
+            lowLabel
             TemperatureRangeBar(low: day.low, high: day.high, span: span, theme: theme)
-            highLabel(day)
-            chevron(expanded: expanded)
+            highLabel
+            chevron
         }
     }
 
-    /// Large Dynamic Type: the day on one line, the temperatures and cue below.
-    private func stacked(_ day: DayRow, span: ClosedRange<Double>, expanded: Bool) -> some View {
+    private var stacked: some View {
         VStack(alignment: .leading, spacing: ForecastLayout.spacingS) {
             HStack(spacing: ForecastLayout.spacingM) {
-                dayIcon(day)
-                dateBlock(day)
+                dayIcon
+                dateBlock
                 Spacer(minLength: ForecastLayout.spacingS)
-                chevron(expanded: expanded)
+                chevron
             }
             HStack(alignment: .center, spacing: ForecastLayout.dayColumnSpacing) {
-                lowLabel(day)
+                lowLabel
                 TemperatureRangeBar(low: day.low, high: day.high, span: span, theme: theme)
-                highLabel(day)
-                precipCue(day)
+                highLabel
+                precipCue
                     .frame(width: precipColumnWidth, alignment: .trailing)
             }
         }
     }
 
-    private func dayIcon(_ day: DayRow) -> some View {
+    private var dayIcon: some View {
         SVGIconView(fileName: day.iconFile, folder: "weather", pointSize: ForecastLayout.dailyIconSize)
             .frame(width: ForecastLayout.dailyIconSize, height: ForecastLayout.dailyIconSize)
             .accessibilityHidden(true)
     }
 
-    private func dateBlock(_ day: DayRow) -> some View {
+    private var dateBlock: some View {
         let parts = day.label.split(separator: " ", maxSplits: 1).map(String.init)
         let weekday = parts.first ?? day.label
         let dateLabel = parts.count > 1 ? parts[1] : day.date
@@ -1091,8 +1515,7 @@ private struct DailyDetailList: View, Equatable {
         .layoutPriority(1)
     }
 
-    /// Chance, amount, or snow. Dry days keep the empty column so rows stay aligned.
-    private func precipCue(_ day: DayRow) -> some View {
+    private var precipCue: some View {
         let cue = ForecastDisplay.precipCue(chance: day.precipChance, amount: day.precip, snow: day.snowSum)
         return Text(cue ?? " ")
             .font(ForecastType.cue)
@@ -1104,7 +1527,7 @@ private struct DailyDetailList: View, Equatable {
             .accessibilityHidden(true)
     }
 
-    private func lowLabel(_ day: DayRow) -> some View {
+    private var lowLabel: some View {
         Text(ForecastDisplay.temperature(day.low))
             .font(ForecastType.valueSecondary)
             .monospacedDigit()
@@ -1114,7 +1537,7 @@ private struct DailyDetailList: View, Equatable {
             .frame(width: tempColumnWidth, alignment: .trailing)
     }
 
-    private func highLabel(_ day: DayRow) -> some View {
+    private var highLabel: some View {
         Text(ForecastDisplay.temperature(day.high))
             .font(ForecastType.value)
             .monospacedDigit()
@@ -1124,7 +1547,7 @@ private struct DailyDetailList: View, Equatable {
             .frame(width: tempColumnWidth, alignment: .trailing)
     }
 
-    private func chevron(expanded: Bool) -> some View {
+    private var chevron: some View {
         Image(systemName: "chevron.down")
             .font(.caption.weight(.bold))
             .foregroundStyle(theme.muted)
@@ -1133,7 +1556,7 @@ private struct DailyDetailList: View, Equatable {
             .accessibilityHidden(true)
     }
 
-    private func summarySpoken(_ day: DayRow, expanded: Bool) -> String {
+    private var summarySpoken: String {
         let high = ForecastDisplay.temperature(day.high)
         let low = ForecastDisplay.temperature(day.low)
         let cue = ForecastDisplay.precipCue(chance: day.precipChance, amount: day.precip, snow: day.snowSum)
@@ -1144,8 +1567,8 @@ private struct DailyDetailList: View, Equatable {
             .joined(separator: ", ")
     }
 
-    private func dayDetail(_ day: DayRow) -> some View {
-        let rows = detailRows(day)
+    private var dayDetail: some View {
+        let rows = detailRows
         return VStack(alignment: .leading, spacing: ForecastLayout.rowSpacing) {
             Rectangle()
                 .fill(theme.divider)
@@ -1186,7 +1609,7 @@ private struct DailyDetailList: View, Equatable {
         .accessibilityElement(children: .combine)
     }
 
-    private func detailRows(_ day: DayRow) -> [(label: String, value: String)] {
+    private var detailRows: [(label: String, value: String)] {
         var rows: [(label: String, value: String)] = []
         if day.feelsHigh != nil || day.feelsLow != nil {
             rows.append(("Feels like", ForecastDisplay.temperaturePair(day.feelsHigh, day.feelsLow)))
@@ -1197,7 +1620,7 @@ private struct DailyDetailList: View, Equatable {
         rows.append(("Rain", ForecastDisplay.rainDetail(chance: day.precipChance, amount: day.precip)))
         rows.append(("Wind", ForecastDisplay.windDetail(speed: day.wind, gust: day.gust)))
         if let uv = day.uv {
-            let band = LogicEngine.shared.uvLabel(uv)
+            let band = Self.uvLabel(uv)
             let number = "\(Int(uv.rounded()))"
             rows.append(("UV", band.isEmpty ? number : "\(number) \(band)"))
         }
@@ -1213,6 +1636,15 @@ private struct DailyDetailList: View, Equatable {
         rows.append(("Nice weather", ForecastDisplay.niceScore(day.niceScore)))
         rows.append(("Moon", ForecastDisplay.moonPercent(day.moonPhase)))
         return rows
+    }
+
+    private static func uvLabel(_ value: Double) -> String {
+        guard value.isFinite else { return "Low" }
+        if value < 3 { return "Low" }
+        if value < 6 { return "Moderate" }
+        if value < 8 { return "High" }
+        if value < 11 { return "Very high" }
+        return "Extreme"
     }
 }
 
@@ -1257,27 +1689,27 @@ private struct TemperatureRangeBar: View {
     }
 }
 
-struct PlotPoint: Identifiable {
+struct PlotPoint: Identifiable, Equatable {
     let id: String
     let axis: Date
     let value: Double
 }
 
-struct WindSample: Identifiable {
+struct WindSample: Identifiable, Equatable {
     let id: String
     let axis: Date
     let speed: Double
     let gust: Double?
 }
 
-struct RangeSample: Identifiable {
+struct RangeSample: Identifiable, Equatable {
     let id: String
     let axis: Date
     let high: Double
     let low: Double
 }
 
-struct CloudSample: Identifiable {
+struct CloudSample: Identifiable, Equatable {
     let id: String
     let axis: Date
     let label: String
@@ -1287,74 +1719,11 @@ struct CloudSample: Identifiable {
 
 private enum ForecastDates {
     private static let utc = TimeZone(secondsFromGMT: 0) ?? .gmt
-    static var calendar: Calendar {
+    static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = utc
         return calendar
-    }
-
-    private static let hourParser: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = utc
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm"
-        return formatter
     }()
-
-    private static let dayParser: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = utc
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    /// Each distinct trimmed string is parsed once. Bodies and scrub ticks call
-    /// these for every sample, so the formatters stay off the hot path.
-    private final class Memo {
-        private var values: [String: Date] = [:]
-        private let lock = NSLock()
-        private let limit = 4096
-
-        func value(for key: String, parse: (String) -> Date?) -> Date {
-            lock.lock()
-            if let cached = values[key] {
-                lock.unlock()
-                return cached
-            }
-            lock.unlock()
-            let parsed = parse(key) ?? .distantPast
-            lock.lock()
-            if values.count >= limit { values.removeAll(keepingCapacity: true) }
-            values[key] = parsed
-            lock.unlock()
-            return parsed
-        }
-    }
-
-    private static let hourMemo = Memo()
-    private static let dayMemo = Memo()
-
-    static func hour(_ iso: String) -> Date {
-        hourMemo.value(for: String(iso.prefix(16))) { hourParser.date(from: $0) }
-    }
-
-    static func day(_ ymd: String) -> Date {
-        dayMemo.value(for: String(ymd.prefix(10))) { dayParser.date(from: $0) }
-    }
-
-    static func sameHour(_ iso: String, _ date: Date) -> Bool {
-        abs(hour(iso).timeIntervalSince(date)) < 60
-    }
-
-    static func sameDay(_ ymd: String, _ date: Date) -> Bool {
-        abs(day(ymd).timeIntervalSince(date)) < 12 * 3600
-    }
-
-    static func unique(_ dates: [Date]) -> [Date] {
-        var seen = Set<TimeInterval>()
-        return dates.filter { seen.insert($0.timeIntervalSince1970).inserted }
-    }
 
     static func axisLabel(_ date: Date, hourly: Bool) -> String {
         ForecastDisplay.axisLabel(date: date, hourly: hourly)
@@ -1399,53 +1768,6 @@ private struct ForecastAxisStyle: ViewModifier {
                     }
                 }
             }
-    }
-}
-
-private struct SeriesScrubber: ViewModifier {
-    let dates: [Date]
-    @Binding var selection: Date?
-
-    func body(content: Content) -> some View {
-        content.chartOverlay { proxy in
-            GeometryReader { geo in
-                ChartScrubSurface { x in
-                    guard !dates.isEmpty else { return }
-                    let frame = proxy.plotFrame.map { geo[$0] } ?? geo.frame(in: .local)
-                    guard frame.width > 0 else { return }
-                    let localX = x - frame.minX
-                    if let date: Date = proxy.value(atX: localX) {
-                        let nearest = dates.min {
-                            abs($0.timeIntervalSince(date)) < abs($1.timeIntervalSince(date))
-                        }
-                        if selection != nearest { selection = nearest }
-                    } else {
-                        let index = ForecastScrub.nearestIndex(x: localX, plotMinX: 0, plotWidth: frame.width, count: dates.count)
-                        let nearest = dates[index]
-                        if selection != nearest { selection = nearest }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct DateScrubber: ViewModifier {
-    @Binding var selection: Date?
-
-    func body(content: Content) -> some View {
-        content.chartOverlay { proxy in
-            GeometryReader { geo in
-                ChartScrubSurface { x in
-                    guard let plot = proxy.plotFrame else { return }
-                    let frame = geo[plot]
-                    let localX = x - frame.minX
-                    if let date: Date = proxy.value(atX: localX) {
-                        selection = date
-                    }
-                }
-            }
-        }
     }
 }
 

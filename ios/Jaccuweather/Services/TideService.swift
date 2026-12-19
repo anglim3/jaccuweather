@@ -8,7 +8,7 @@ struct TideStation {
     let distance: Double
 }
 
-struct TideExtreme: Identifiable {
+struct TideExtreme: Identifiable, Equatable {
     var id: String { "\(time.timeIntervalSince1970)-\(type)" }
     let time: Date
     let value: Double
@@ -123,18 +123,26 @@ struct TideService {
         return curve
     }
 
-    private func yyyymmdd(_ date: Date) -> String {
+    private static let yyyymmddFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd"
-        return f.string(from: date)
-    }
+        return f
+    }()
 
-    private func parseNoaa(_ value: String) -> Date? {
+    private static let noaaDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HH:mm"
-        return f.date(from: value)
+        return f
+    }()
+
+    private func yyyymmdd(_ date: Date) -> String {
+        Self.yyyymmddFormatter.string(from: date)
+    }
+
+    private func parseNoaa(_ value: String) -> Date? {
+        Self.noaaDateFormatter.date(from: value)
     }
 
     private func haversineKm(_ lat1: Double, _ lon1: Double, _ lat2: Double, _ lon2: Double) -> Double {
