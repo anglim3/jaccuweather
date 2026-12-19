@@ -1187,7 +1187,10 @@ private struct HourlyStrip: View, Equatable {
     }
 
     private func center(index: Int?, with proxy: ScrollViewProxy, forceAsync: Bool) {
-        guard let index, rows.indices.contains(index) else { return }
+        guard let index, rows.indices.contains(index) else {
+            lastCenteredTargetID = nil
+            return
+        }
         let id = rows[index].id
         if !forceAsync && lastCenteredTargetID == id { return }
         lastCenteredTargetID = id
