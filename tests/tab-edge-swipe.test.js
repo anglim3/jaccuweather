@@ -32,8 +32,8 @@ test('the phone tabs stay in order and gain a screen-edge swipe', () => {
 
   const projectText = fs.readFileSync(project, 'utf8');
   assert.match(projectText, /TabEdgeSwipe\.swift in Sources/);
-  assert.match(projectText, /MARKETING_VERSION = 0\.6\.1;/);
-  assert.match(projectText, /CURRENT_PROJECT_VERSION = 8;/);
+  assert.match(projectText, /MARKETING_VERSION = 0\.6\.2;/);
+  assert.match(projectText, /CURRENT_PROJECT_VERSION = 9;/);
   assert.match(projectText, /DEVELOPMENT_TEAM = "";/);
 });
 
