@@ -246,16 +246,28 @@ struct HorizonBackground: View {
     @Environment(WeatherViewModel.self) private var model
 
     var body: some View {
-        let sky = model.pageSky
+        HorizonSkyCanvas(sky: model.pageSky)
+            .equatable()
+            .ignoresSafeArea()
+    }
+}
+
+private struct HorizonSkyCanvas: View, Equatable {
+    let sky: JWSky
+
+    var body: some View {
         ZStack {
-            NavyHorizonFill()
-                .opacity(sky == .navy ? 1 : 0)
-            ForEach(JWSky.weatherSkies, id: \.self) { candidate in
-                WeatherSkyFill(sky: candidate)
-                    .opacity(candidate == sky ? 1 : 0)
+            if sky == .navy {
+                NavyHorizonFill()
+                    .drawingGroup()
+                    .transition(.opacity)
+            } else {
+                WeatherSkyFill(sky: sky)
+                    .id(sky)
+                    .drawingGroup()
+                    .transition(.opacity)
             }
         }
-        .ignoresSafeArea()
         .animation(.easeInOut(duration: 1.2), value: sky)
     }
 }
@@ -744,17 +756,24 @@ private struct PullRefreshInstaller: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.action = action
+        if let installed = context.coordinator.installedScroll,
+           installed.refreshControl === context.coordinator.control,
+           uiView.isDescendant(of: installed) {
+            return
+        }
         DispatchQueue.main.async {
             guard let scroll = uiView.enclosingScrollView() else { return }
             if scroll.refreshControl !== context.coordinator.control {
                 scroll.refreshControl = context.coordinator.control
             }
+            context.coordinator.installedScroll = scroll
         }
     }
 
     final class Coordinator: NSObject {
         var action: @MainActor () async -> Void
         let control: UIRefreshControl
+        weak var installedScroll: UIScrollView?
 
         init(action: @escaping @MainActor () async -> Void) {
             self.action = action

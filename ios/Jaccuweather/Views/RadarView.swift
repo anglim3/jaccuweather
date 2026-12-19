@@ -251,11 +251,15 @@ struct RadarView: View {
         return formatter.string(from: noaaFrames[noaaIndex].time)
     }
 
+    private static var timeFormatters: [Int: DateFormatter] = [:]
+
     private static func timeFormatter(utcOffset: Int) -> DateFormatter {
+        if let cached = timeFormatters[utcOffset] { return cached }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.timeZone = TimeZone(secondsFromGMT: utcOffset)
         formatter.setLocalizedDateFormatFromTemplate("EEE h:mm a")
+        timeFormatters[utcOffset] = formatter
         return formatter
     }
 

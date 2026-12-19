@@ -170,30 +170,28 @@ struct CurrentConditionsView: View {
         }
     }
 
-    private var locationDateLine: String {
+    private static let dateLineFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.dateFormat = "EEEE, MMMM d"
-        formatter.timeZone = TimeZone(secondsFromGMT: model.weather?.utcOffset ?? 0)
-        return formatter.string(from: Date())
+        return formatter
+    }()
+
+    private static let tideTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.dateFormat = "h:mm a"
+        return formatter
+    }()
+
+    private var locationDateLine: String {
+        Self.dateLineFormatter.timeZone = TimeZone(secondsFromGMT: model.weather?.utcOffset ?? 0)
+        return Self.dateLineFormatter.string(from: Date())
     }
 
     /// Date and freshness share one line so the hero does not stack two captions.
     private var dateLine: some View {
-        let updated = model.lastUpdatedLabel
-        return Group {
-            if updated.isEmpty {
-                Text(locationDateLine)
-                    .foregroundStyle(theme.muted)
-            } else {
-                (Text(locationDateLine).foregroundStyle(theme.muted)
-                    + Text("  ·  Updated \(updated)").foregroundStyle(theme.faint))
-            }
-        }
-        .font(.subheadline)
-        .lineLimit(2)
-        .minimumScaleFactor(0.85)
-        .fixedSize(horizontal: false, vertical: true)
+        NowDateUpdatedLine(dateText: locationDateLine, theme: theme)
     }
 
     private var precipCard: some View {
@@ -302,7 +300,7 @@ struct CurrentConditionsView: View {
                     Text(extreme.type == "H" ? "High" : "Low")
                     Spacer()
                     Text(String(format: "%.1f ft", extreme.value))
-                    Text(LogicEngine.shared.string("formatTime12Hour", [extreme.time]) ?? "")
+                    Text(Self.tideTimeFormatter.string(from: extreme.time))
                         .foregroundStyle(theme.muted)
                 }
                 .font(.subheadline)
@@ -481,6 +479,30 @@ struct CurrentConditionsView: View {
     private func int(_ value: Double?) -> String {
         guard let value else { return "—" }
         return "\(Int(value.rounded()))"
+    }
+}
+
+/// Isolates the 30-second `lastUpdatedLabel` tick so it does not re-evaluate the hero card.
+private struct NowDateUpdatedLine: View {
+    @Environment(WeatherViewModel.self) private var model
+    let dateText: String
+    let theme: JWPalette
+
+    var body: some View {
+        let updated = model.lastUpdatedLabel
+        Group {
+            if updated.isEmpty {
+                Text(dateText)
+                    .foregroundStyle(theme.muted)
+            } else {
+                (Text(dateText).foregroundStyle(theme.muted)
+                    + Text("  ·  Updated \(updated)").foregroundStyle(theme.faint))
+            }
+        }
+        .font(.subheadline)
+        .lineLimit(2)
+        .minimumScaleFactor(0.85)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

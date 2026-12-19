@@ -93,6 +93,36 @@ final class LogicEngine {
         string("getAlertIconFile", [event as Any]) ?? "weather-alarm.svg"
     }
 
+    private lazy var moonBatchFn: JSValue? = {
+        ctx.evaluateScript("""
+        (function(dayDates, hourMs, utcOffset, nowMs) {
+            return {
+                days: dayDates.map(function(d) { return JaccuweatherLogic.moonPhaseOnLocalDate(d, utcOffset); }),
+                hours: hourMs.map(function(ms) { return JaccuweatherLogic.calculateMoonPhase(ms); }),
+                now: JaccuweatherLogic.calculateMoonPhase(nowMs)
+            };
+        })
+        """)
+    }()
+
+    func moonPhases(dayDates: [String], hourTimestampsMs: [Double], utcOffset: Int, nowMs: Double) -> (days: [Double], hours: [Double], now: Double) {
+        return withContext { _ in
+            guard let fn = moonBatchFn,
+                  let result = fn.call(withArguments: [dayDates, hourTimestampsMs, utcOffset, nowMs]),
+                  let dict = result.toDictionary() else {
+                return (
+                    [Double](repeating: 0, count: dayDates.count),
+                    [Double](repeating: 0, count: hourTimestampsMs.count),
+                    0
+                )
+            }
+            let days = (dict["days"] as? [Any])?.map { ($0 as? NSNumber)?.doubleValue ?? 0 } ?? [Double](repeating: 0, count: dayDates.count)
+            let hours = (dict["hours"] as? [Any])?.map { ($0 as? NSNumber)?.doubleValue ?? 0 } ?? [Double](repeating: 0, count: hourTimestampsMs.count)
+            let now = (dict["now"] as? NSNumber)?.doubleValue ?? 0
+            return (days, hours, now)
+        }
+    }
+
     func uvLabel(_ value: Double?) -> String {
         string("uvCategoryLabel", [value as Any]) ?? "Low"
     }
