@@ -466,9 +466,9 @@ final class NOAARadarLayer {
                 let cancelled = (error as? URLError)?.code == .cancelled
                 let png = data.flatMap(Self.pngData)
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.active, activePreloadGen == self.preloadGeneration else { return }
                     self.inFlightPreloads.removeValue(forKey: key)
-                    guard self.active, activePreloadGen == self.preloadGeneration, !cancelled else { return }
+                    guard !cancelled else { return }
                     if error == nil, (200...299).contains(status), let png {
                         self.storeCache(key, data: png)
                     }
