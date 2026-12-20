@@ -2789,7 +2789,7 @@ struct RadarMapView: UIViewRepresentable {
             coordinator.lastRecenterToken = recenterToken
             coordinator.notifyRegion(map)
         } else if moved {
-            let initialSpan: CLLocationDegrees = NOAARadarCatalog.isDemoCloudsLaunch ? 6.5 : 1.2
+            let initialSpan: CLLocationDegrees = NOAARadarCatalog.isDemoCloudsLaunch ? 4.8 : 1.2
             map.setRegion(
                 MKCoordinateRegion(
                     center: coordinate,
@@ -2816,7 +2816,7 @@ struct RadarMapView: UIViewRepresentable {
             coordinator.lastPitchEnabled = is3DPitchEnabled
             if !wasInitial || is3DPitchEnabled {
                 let targetCenter = moved ? coordinate : map.centerCoordinate
-                let spanDelta = moved ? (NOAARadarCatalog.isDemoCloudsLaunch ? 6.5 : 1.2) : map.region.span.latitudeDelta
+                let spanDelta = moved ? (NOAARadarCatalog.isDemoCloudsLaunch ? 4.8 : 1.2) : map.region.span.latitudeDelta
                 if map.bounds.width > 10 && map.bounds.height > 10 {
                     RadarMapView.applyPitch(is3DPitchEnabled, center: targetCenter, spanDelta: spanDelta, animated: !wasInitial, to: map)
                 } else {
@@ -2964,11 +2964,13 @@ struct RadarMapView: UIViewRepresentable {
         animated: Bool,
         to map: MKMapView
     ) {
-        let distance = max(25_000, min(6_000_000, max(spanDelta, 0.2) * 220_000))
+        let distance = enabled
+            ? max(25_000, min(680_000, max(spanDelta, 0.2) * 140_000))
+            : max(25_000, min(6_000_000, max(spanDelta, 0.2) * 220_000))
         let camera = MKMapCamera(
             lookingAtCenter: center,
             fromDistance: distance,
-            pitch: enabled ? 45 : 0,
+            pitch: enabled ? 58 : 0,
             heading: map.camera.heading
         )
         map.setCamera(camera, animated: animated)

@@ -122,9 +122,11 @@ test('CloudTileProcessor, 3D realistic map, Retina feathered radar, and guardrai
   const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
   const viewSrc = fs.readFileSync(viewPath, 'utf8');
 
-  // 2.5D cloud processor + off-main processing queue + custom MKOverlay + city-light suppression
+  // 2.5D cloud processor + 2x upscale + world-locked fBm + volumetric lighting + city-light suppression
   assert.match(overlaySrc, /enum CloudTileProcessor/);
-  assert.match(overlaySrc, /boxBlur2Passes/);
+  assert.match(overlaySrc, /boxBlurPasses/);
+  assert.match(overlaySrc, /billowyFBM3/);
+  assert.match(overlaySrc, /upscaleFactor:\s*2/);
   assert.match(overlaySrc, /citySuppress/);
   assert.match(overlaySrc, /com\.jaccuweather\.cloud-tile-process/);
   assert.match(overlaySrc, /class SatelliteCloudOverlay:\s*NSObject,\s*MKOverlay/);
@@ -147,7 +149,7 @@ test('CloudTileProcessor, 3D realistic map, Retina feathered radar, and guardrai
   assert.match(viewSrc, /map\.isPitchEnabled\s*=\s*true/);
   assert.match(viewSrc, /map\.isRotateEnabled\s*=\s*true/);
   assert.match(viewSrc, /is3DPitchEnabled\s*\?\s*"3D"\s*:\s*"2D"/);
-  assert.match(viewSrc, /pitch:\s*enabled\s*\?\s*45\s*:\s*0/);
+  assert.match(viewSrc, /pitch:\s*enabled\s*\?\s*58\s*:\s*0/);
 
   // DEBUG-only -demoClouds flag
   assert.match(modelSrc, /#if DEBUG[\s\S]*-demoClouds[\s\S]*#else[\s\S]*return false[\s\S]*#endif/);

@@ -81,14 +81,26 @@ enum CloudTileProcessor {
     static func processImage(
         _ cgImage: CGImage,
         mode: SatelliteCloudLayer,
-        sunVector: (dx: Double, dy: Double)
+        sunVector: (dx: Double, dy: Double),
+        worldRect: MKMapRect? = nil,
+        upscaleFactor: Int = 1
     ) -> CGImage? {
         guard mode != .off else { return nil }
 
-        let width = cgImage.width
-        let height = cgImage.height
+        let srcWidth = cgImage.width
+        let srcHeight = cgImage.height
+        guard srcWidth >= 4, srcHeight >= 4 else {
+            return nil
+        }
+
+        let maxProcessedEdge = 1536.0
+        let maxSrcEdge = Double(max(srcWidth, srcHeight))
+        let requestedScale = Double(max(1, upscaleFactor))
+        let scaleFactor = max(1.0, min(requestedScale, maxProcessedEdge / maxSrcEdge))
+        let width = max(4, Int((Double(srcWidth) * scaleFactor).rounded()))
+        let height = max(4, Int((Double(srcHeight) * scaleFactor).rounded()))
         let count = width * height
-        guard width >= 4, height >= 4, count <= 2048 * 2048 else {
+        guard count <= 2048 * 2048 else {
             return nil
         }
 
@@ -105,74 +117,120 @@ enum CloudTileProcessor {
         ) else {
             return nil
         }
+        decodeCtx.interpolationQuality = .high
+        decodeCtx.setShouldAntialias(true)
         decodeCtx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        var rawAlpha = [Double](repeating: 0, count: count)
-        var cloudR = [Double](repeating: 0, count: count)
-        var cloudG = [Double](repeating: 0, count: count)
-        var cloudB = [Double](repeating: 0, count: count)
-        var cloudH = [Double](repeating: 0, count: count)
+        var baseDensity = [Float](repeating: 0, count: count)
+        var baseLum = [Float](repeating: 0, count: count)
 
         for i in 0..<count {
             let p = i * 4
-            let srcA = Double(input[p + 3]) / 255.0
+            let srcA = Float(input[p + 3]) / 255.0
             if srcA <= 0.004 { continue }
 
             let invA = 1.0 / srcA
-            let r = clamp((Double(input[p]) / 255.0) * invA, 0.0, 1.0)
-            let g = clamp((Double(input[p + 1]) / 255.0) * invA, 0.0, 1.0)
-            let b = clamp((Double(input[p + 2]) / 255.0) * invA, 0.0, 1.0)
+            let r = clampF((Float(input[p]) / 255.0) * invA, 0.0, 1.0)
+            let g = clampF((Float(input[p + 1]) / 255.0) * invA, 0.0, 1.0)
+            let b = clampF((Float(input[p + 2]) / 255.0) * invA, 0.0, 1.0)
 
             let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            baseLum[i] = lum
 
-            let alpha: Double
             if mode == .geoColor {
                 let cmax = max(r, max(g, b))
                 let cmin = min(r, min(g, b))
                 let sat = cmax > 0.001 ? (cmax - cmin) / cmax : 0.0
-                let base = smoothstep(0.20, 0.58, lum)
-                let chroma = smoothstep(0.22, 0.72, sat)
-                let brightBoost = smoothstep(0.68, 0.92, lum)
+                let base = smoothstepF(0.20, 0.58, lum)
+                let chroma = smoothstepF(0.22, 0.72, sat)
+                let brightBoost = smoothstepF(0.68, 0.92, lum)
                 let warmth = r - b
-                let warmRamp = smoothstep(0.08, 0.16, warmth)
-                let notBrightWhite = 1.0 - smoothstep(0.70, 0.86, cmin)
-                let amberOrder = (r >= g && g >= b) ? 1.0 : smoothstep(0.0, 0.06, g - b)
+                let warmRamp = smoothstepF(0.08, 0.16, warmth)
+                let notBrightWhite = 1.0 - smoothstepF(0.70, 0.86, cmin)
+                let amberOrder: Float = (r >= g && g >= b) ? 1.0 : smoothstepF(0.0, 0.06, g - b)
                 let citySuppress = 1.0 - 0.96 * warmRamp * notBrightWhite * amberOrder
                 let suppress = (1.0 - 0.78 * chroma * (1.0 - 0.5 * brightBoost)) * citySuppress
-                let keyed = clamp(base * suppress, 0.0, 1.0) * srcA
-                alpha = keyed < 0.03 ? 0.0 : keyed
-
-                let crisp = smoothstep(0.24, 0.95, lum)
-                let lift = 0.16 * crisp
-                let neutral = 0.55 * crisp
-                cloudR[i] = clamp(r + (lum - r) * neutral + lift, 0.0, 1.0)
-                cloudG[i] = clamp(g + (lum - g) * neutral + lift, 0.0, 1.0)
-                cloudB[i] = clamp(b + (lum - b) * neutral + lift * 1.02, 0.0, 1.0)
+                let keyed = clampF(base * suppress, 0.0, 1.0) * srcA
+                baseDensity[i] = keyed < 0.025 ? 0.0 : keyed
             } else {
-                let keyed = smoothstep(0.20, 0.68, lum) * srcA
-                alpha = keyed < 0.025 ? 0.0 : keyed
-
-                let tone = clamp(0.62 + 0.38 * smoothstep(0.22, 0.95, lum), 0.0, 1.0)
-                cloudR[i] = clamp(tone * 0.97, 0.0, 1.0)
-                cloudG[i] = clamp(tone * 0.985, 0.0, 1.0)
-                cloudB[i] = clamp(tone, 0.0, 1.0)
+                let keyed = smoothstepF(0.20, 0.68, lum) * srcA
+                baseDensity[i] = keyed < 0.025 ? 0.0 : keyed
             }
-
-            rawAlpha[i] = alpha
-            cloudH[i] = alpha * (0.45 + 0.55 * lum)
         }
 
-        let shadowBlur = boxBlur2Passes(rawAlpha, width: width, height: height, radius: 2)
-        let shadowOffX = -sunVector.dx * 3.5
-        let shadowOffY = -sunVector.dy * 3.5
-        let offXI = Int(shadowOffX.rounded())
-        let offYI = Int(shadowOffY.rounded())
+        // Smooth out residual satellite grid steps before adding world-locked cloud detail
+        let smoothRadius = max(1, Int((Float(scaleFactor) * 1.15).rounded()))
+        let smoothedDensity = scaleFactor > 1.05
+            ? boxBlurPasses(baseDensity, width: width, height: height, radius: smoothRadius, passes: 2)
+            : baseDensity
+        let smoothedLum = scaleFactor > 1.05
+            ? boxBlurPasses(baseLum, width: width, height: height, radius: max(1, smoothRadius - 1), passes: 1)
+            : baseLum
 
-        let lightLen = hypot(hypot(sunVector.dx * 0.68, sunVector.dy * 0.68), 0.73)
-        let lx = (sunVector.dx * 0.68) / lightLen
-        let ly = (sunVector.dy * 0.68) / lightLen
-        let lz = 0.73 / lightLen
-        let reliefStrength = 3.2
+        var rawAlpha = [Float](repeating: 0, count: count)
+        var cloudH = [Float](repeating: 0, count: count)
+        var cloudDetail = [Float](repeating: 0.5, count: count)
+
+        let world = worldRect ?? MKMapRect(x: 0, y: 0, width: Double(srcWidth) * 1000.0, height: Double(srcHeight) * 1000.0)
+        let worldWidth = MKMapSize.world.width
+        let noiseFreq: Double = worldRect != nil ? (2800.0 / worldWidth) : 0.000045
+        let invW = 1.0 / Double(width)
+        let invH = 1.0 / Double(height)
+
+        for y in 0..<height {
+            let row = y * width
+            let wy = (world.origin.y + (Double(y) + 0.5) * invH * world.size.height) * noiseFreq
+            let fy = Float(wy)
+            for x in 0..<width {
+                let i = row + x
+                let base = smoothedDensity[i]
+                if base <= 0.04 {
+                    continue
+                }
+
+                let wx = (world.origin.x + (Double(x) + 0.5) * invW * world.size.width) * noiseFreq
+                let fx = Float(wx)
+                let fbm = billowyFBM3(x: fx, y: fy)
+                cloudDetail[i] = fbm
+
+                let edgeWeight = 4.0 * base * (1.0 - base)
+                let density = clampF(base + (fbm - 0.5) * edgeWeight * 0.34, 0.0, 1.0)
+                let alpha: Float = density < 0.03 ? 0.0 : density
+                if alpha <= 0.0 { continue }
+
+                let lum = smoothedLum[i]
+                rawAlpha[i] = alpha
+                cloudH[i] = alpha * (0.42 + 0.58 * lum) + (alpha * alpha) * (fbm - 0.45) * 0.34
+            }
+        }
+
+        let shadowScale = Float(max(1.0, scaleFactor))
+        let shadowRadius = max(2, Int((2.2 * shadowScale).rounded()))
+        let shadowBlur = boxBlurPasses(rawAlpha, width: width, height: height, radius: shadowRadius, passes: 2)
+        let shadowDist = 4.6 * shadowScale
+        let offXI = Int((-Float(sunVector.dx) * shadowDist).rounded())
+        let offYI = Int((-Float(sunVector.dy) * shadowDist).rounded())
+
+        let sdx = Float(sunVector.dx)
+        let sdy = Float(sunVector.dy)
+        let lightLen = sqrt((sdx * 0.72) * (sdx * 0.72) + (sdy * 0.72) * (sdy * 0.72) + 0.69 * 0.69)
+        let lx = (sdx * 0.72) / lightLen
+        let ly = (sdy * 0.72) / lightLen
+        let lz: Float = 0.69 / lightLen
+        let reliefStrength: Float = 4.8 * (0.45 + 0.55 * shadowScale)
+
+        // Deep navy ground drop shadow (#050C18)
+        let shadowR: Float = 5.0 / 255.0
+        let shadowG: Float = 12.0 / 255.0
+        let shadowB: Float = 24.0 / 255.0
+
+        // Volumetric cloud palette: sunlit white tops vs cool slate-blue undersides
+        let coolR: Float = 0.58
+        let coolG: Float = 0.66
+        let coolB: Float = 0.78
+        let warmR: Float = 0.995
+        let warmG: Float = 0.988
+        let warmB: Float = 0.968
 
         var output = [UInt8](repeating: 0, count: bytesPerRow * height)
         for y in 0..<height {
@@ -185,13 +243,13 @@ enum CloudTileProcessor {
                 let i = yMid + x
                 let cA = rawAlpha[i]
                 let sx = min(width - 1, max(0, x - offXI))
-                let sA = clamp(shadowBlur[sy + sx] * 0.44, 0.0, 0.40)
+                let sA = clampF(shadowBlur[sy + sx] * 0.52, 0.0, 0.42)
 
                 if cA <= 0.001 && sA <= 0.001 { continue }
 
-                var r = cloudR[i]
-                var g = cloudG[i]
-                var b = cloudB[i]
+                var r: Float = 0.95
+                var g: Float = 0.96
+                var b: Float = 0.98
 
                 if cA > 0.01 {
                     let xL = max(0, x - 1)
@@ -207,33 +265,36 @@ enum CloudTileProcessor {
 
                     let nx = -gx * reliefStrength
                     let ny = -gy * reliefStrength
-                    let nz = 1.0
+                    let nz: Float = 1.0
                     let nLen = sqrt(nx * nx + ny * ny + nz * nz)
                     let diffuse = (nx * lx + ny * ly + nz * lz) / nLen
-                    let delta = clamp((diffuse - lz) * 1.45, -0.45, 0.45)
 
-                    if delta > 0 {
-                        r = clamp(r + delta * 0.22, 0.0, 1.0)
-                        g = clamp(g + delta * 0.20, 0.0, 1.0)
-                        b = clamp(b + delta * 0.14, 0.0, 1.0)
-                    } else if delta < 0 {
-                        r = clamp(r + delta * 0.30, 0.0, 1.0)
-                        g = clamp(g + delta * 0.23, 0.0, 1.0)
-                        b = clamp(b + delta * 0.10, 0.0, 1.0)
-                    }
+                    let billowLift = (cloudDetail[i] - 0.5) * 0.28
+                    let lumLift = (smoothedLum[i] - 0.5) * 0.22
+                    let shadeT = clampF(0.56 + (diffuse - lz) * 2.25 + billowLift + lumLift, 0.0, 1.0)
+
+                    r = coolR + (warmR - coolR) * shadeT
+                    g = coolG + (warmG - coolG) * shadeT
+                    b = coolB + (warmB - coolB) * shadeT
+
+                    // Crisp warm solar rim highlight on sun-facing cumulus crests
+                    let crest = clampF((diffuse - lz) * 2.4, 0.0, 1.0) * cA
+                    r = clampF(r + crest * 0.08, 0.0, 1.0)
+                    g = clampF(g + crest * 0.07, 0.0, 1.0)
+                    b = clampF(b + crest * 0.03, 0.0, 1.0)
                 }
 
                 let invCA = 1.0 - cA
                 let outA = cA + sA * invCA
-                let outR = r * cA + (6.0 / 255.0) * sA * invCA
-                let outG = g * cA + (16.0 / 255.0) * sA * invCA
-                let outB = b * cA + (32.0 / 255.0) * sA * invCA
+                let outR = r * cA + shadowR * sA * invCA
+                let outG = g * cA + shadowG * sA * invCA
+                let outB = b * cA + shadowB * sA * invCA
 
                 let p = i * 4
-                output[p] = UInt8(clamp(outR * 255.0, 0.0, 255.0).rounded())
-                output[p + 1] = UInt8(clamp(outG * 255.0, 0.0, 255.0).rounded())
-                output[p + 2] = UInt8(clamp(outB * 255.0, 0.0, 255.0).rounded())
-                output[p + 3] = UInt8(clamp(outA * 255.0, 0.0, 255.0).rounded())
+                output[p] = UInt8(clampF(outR * 255.0, 0.0, 255.0).rounded())
+                output[p + 1] = UInt8(clampF(outG * 255.0, 0.0, 255.0).rounded())
+                output[p + 2] = UInt8(clampF(outB * 255.0, 0.0, 255.0).rounded())
+                output[p + 3] = UInt8(clampF(outA * 255.0, 0.0, 255.0).rounded())
             }
         }
 
@@ -251,15 +312,72 @@ enum CloudTileProcessor {
         return outImage
     }
 
-    private static func boxBlur2Passes(_ src: [Double], width: Int, height: Int, radius: Int) -> [Double] {
-        var temp = [Double](repeating: 0, count: width * height)
-        var dst = src
-        let span = Double(radius * 2 + 1)
+    private static func clampF(_ v: Float, _ lo: Float, _ hi: Float) -> Float {
+        min(hi, max(lo, v))
+    }
 
-        for _ in 0..<2 {
+    private static func smoothstepF(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+        let t = clampF((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    private static func hash2D(_ ix: Int32, _ iy: Int32) -> Float {
+        var h = ix &* 374761393 &+ iy &* 668265263
+        h = (h ^ (h &>> 13)) &* 1274126177
+        h = h ^ (h &>> 16)
+        return Float(UInt32(bitPattern: h) & 0x00FF_FFFF) / 16777215.0
+    }
+
+    private static func valueNoise2D(_ x: Float, _ y: Float) -> Float {
+        let x0f = floor(x)
+        let y0f = floor(y)
+        let ix = Int32(x0f)
+        let iy = Int32(y0f)
+        let fx = x - x0f
+        let fy = y - y0f
+        let ux = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0)
+        let uy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0)
+
+        let a = hash2D(ix, iy)
+        let b = hash2D(ix &+ 1, iy)
+        let c = hash2D(ix, iy &+ 1)
+        let d = hash2D(ix &+ 1, iy &+ 1)
+        let ab = a + (b - a) * ux
+        let cd = c + (d - c) * ux
+        return ab + (cd - ab) * uy
+    }
+
+    /// Deterministic 3-octave domain-warped billowy fBm locked to Mercator world coordinates.
+    private static func billowyFBM3(x: Float, y: Float) -> Float {
+        let warpX = valueNoise2D(x * 0.65 + 1.7, y * 0.65 + 9.2) - 0.5
+        let warpY = valueNoise2D(x * 0.65 + 8.3, y * 0.65 + 2.8) - 0.5
+        let wx = x + warpX * 0.85
+        let wy = y + warpY * 0.85
+
+        let n1 = valueNoise2D(wx, wy)
+        let b1 = 1.0 - abs(n1 * 2.0 - 1.0)
+        let o1 = n1 * 0.55 + b1 * 0.45
+
+        let n2 = valueNoise2D(wx * 2.07 + 13.1, wy * 2.07 + 7.4)
+        let b2 = 1.0 - abs(n2 * 2.0 - 1.0)
+        let o2 = n2 * 0.50 + b2 * 0.50
+
+        let n3 = valueNoise2D(wx * 4.19 + 29.3, wy * 4.19 + 19.7)
+        let b3 = 1.0 - abs(n3 * 2.0 - 1.0)
+        let o3 = n3 * 0.45 + b3 * 0.55
+
+        return o1 * 0.56 + o2 * 0.30 + o3 * 0.14
+    }
+
+    private static func boxBlurPasses(_ src: [Float], width: Int, height: Int, radius: Int, passes: Int) -> [Float] {
+        var temp = [Float](repeating: 0, count: width * height)
+        var dst = src
+        let span = Float(radius * 2 + 1)
+
+        for _ in 0..<passes {
             for y in 0..<height {
                 let row = y * width
-                var sum = dst[row] * Double(radius + 1)
+                var sum = dst[row] * Float(radius + 1)
                 for x in 1...radius {
                     sum += dst[row + min(width - 1, x)]
                 }
@@ -271,7 +389,7 @@ enum CloudTileProcessor {
                 }
             }
             for x in 0..<width {
-                var sum = temp[x] * Double(radius + 1)
+                var sum = temp[x] * Float(radius + 1)
                 for y in 1...radius {
                     sum += temp[min(height - 1, y) * width + x]
                 }
@@ -641,7 +759,13 @@ final class SatelliteTileLayer {
             }
 
             guard let stitched = ctx.makeImage() else { return }
-            let processed = CloudTileProcessor.processImage(stitched, mode: mode, sunVector: sunVector) ?? stitched
+            let processed = CloudTileProcessor.processImage(
+                stitched,
+                mode: mode,
+                sunVector: sunVector,
+                worldRect: targetRect,
+                upscaleFactor: 2
+            ) ?? stitched
             let cost = max(1, processed.bytesPerRow * processed.height)
             self.compositeCache.setObject(processed, forKey: key as NSString, cost: cost)
 
