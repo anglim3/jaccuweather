@@ -140,7 +140,7 @@ test('CloudTileProcessor, 3D realistic map, Retina feathered radar, and guardrai
   assert.match(overlaySrc, /clampedToExtent\(\)/);
 
   // Default satelliteOpacity and weatherMapOpacity set to 0.50
-  assert.match(overlaySrc, /private var opacity:\s*Double\s*=\s*0\.90/);
+  assert.match(overlaySrc, /private var opacity:\s*Double\s*=\s*0\.50/);
   assert.match(viewSrc, /@State private var satelliteOpacity:\s*Double\s*=\s*0\.50/);
   assert.match(viewSrc, /@State private var weatherMapOpacity:\s*Double\s*=\s*0\.50/);
 
