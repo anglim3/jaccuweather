@@ -40,6 +40,239 @@ final class NOAAImageRenderer: MKOverlayRenderer {
     }
 }
 
+final class SatelliteTileLayer {
+    private(set) var overlay: MKTileOverlay?
+    private var mode: SatelliteCloudLayer = .off
+    private var opacity: Double = 0.60
+
+    func sync(
+        mode: SatelliteCloudLayer,
+        opacity: Double,
+        radarOverlay: MKOverlay,
+        on map: MKMapView
+    ) {
+        self.opacity = opacity
+        if mode != self.mode {
+            if let existing = overlay {
+                map.removeOverlay(existing)
+                overlay = nil
+            }
+            self.mode = mode
+            guard let template = mode.tileURLTemplate else { return }
+            let tile = MKTileOverlay(urlTemplate: template)
+            tile.canReplaceMapContent = false
+            tile.minimumZ = 1
+            tile.maximumZ = 10
+            overlay = tile
+            if map.overlays.contains(where: { ($0 as AnyObject) === radarOverlay }) {
+                map.insertOverlay(tile, below: radarOverlay)
+            } else {
+                map.addOverlay(tile, level: .aboveRoads)
+            }
+            return
+        }
+
+        if let tile = overlay {
+            applyOpacity(opacity, on: map)
+            if let tileIndex = map.overlays.firstIndex(where: { ($0 as AnyObject) === tile }),
+               let radarIndex = map.overlays.firstIndex(where: { ($0 as AnyObject) === radarOverlay }),
+               tileIndex > radarIndex {
+                map.removeOverlay(tile)
+                map.insertOverlay(tile, below: radarOverlay)
+            }
+        }
+    }
+
+    func applyOpacity(_ opacity: Double, on map: MKMapView) {
+        self.opacity = opacity
+        guard let tile = overlay,
+              let renderer = map.renderer(for: tile) as? MKTileOverlayRenderer else { return }
+        renderer.alpha = CGFloat(opacity)
+        renderer.setNeedsDisplay()
+    }
+}
+
+enum TropicalOverlayStyle: Equatable {
+    case forecastCone
+    case windField(radiiKt: Int)
+    case sevenDayOutlook(risk: String)
+    case forecastTrack
+    case pastTrack
+    case watchWarning(TropicalWatchWarningKind)
+}
+
+final class TropicalPointAnnotation: MKPointAnnotation {
+    let point: TropicalForecastPoint
+
+    init(point: TropicalForecastPoint) {
+        self.point = point
+        super.init()
+        coordinate = CLLocationCoordinate2D(
+            latitude: point.coordinate.latitude,
+            longitude: point.coordinate.longitude
+        )
+        title = point.stormName
+    }
+}
+
+final class TropicalPointAnnotationView: MKAnnotationView {
+    static let reuseID = "TropicalPointAnnotationView"
+
+    private let dot = UIView()
+    private let badge = UIView()
+    private let badgeLabel = UILabel()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        canShowCallout = false
+        isUserInteractionEnabled = true
+
+        dot.layer.borderColor = UIColor.white.cgColor
+        dot.layer.borderWidth = 1.75
+        dot.layer.shadowColor = UIColor.black.cgColor
+        dot.layer.shadowOpacity = 0.45
+        dot.layer.shadowRadius = 4
+        dot.layer.shadowOffset = CGSize(width: 0, height: 2)
+
+        badge.backgroundColor = UIColor(red: 13 / 255, green: 33 / 255, blue: 55 / 255, alpha: 0.92)
+        badge.layer.cornerRadius = 8
+        badge.layer.borderWidth = 1
+        badge.layer.shadowColor = UIColor.black.cgColor
+        badge.layer.shadowOpacity = 0.35
+        badge.layer.shadowRadius = 5
+        badge.layer.shadowOffset = CGSize(width: 0, height: 2)
+
+        badgeLabel.font = UIFont.systemFont(ofSize: 10, weight: .bold)
+        badgeLabel.textColor = .white
+        badgeLabel.textAlignment = .center
+
+        badge.addSubview(badgeLabel)
+        addSubview(badge)
+        addSubview(dot)
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(point: TropicalForecastPoint) {
+        let rgb = point.category.rgb
+        let color = UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+        let dotSize: CGFloat = point.isCurrentCenter ? 14 : 10
+
+        dot.backgroundColor = color
+        dot.layer.cornerRadius = dotSize / 2
+        badge.layer.borderColor = color.withAlphaComponent(0.85).cgColor
+
+        let text = point.mapBadgeLabel
+        badgeLabel.text = text
+        let textSize = badgeLabel.sizeThatFits(CGSize(width: 240, height: 18))
+        let badgeWidth = ceil(textSize.width) + 14
+        let badgeHeight: CGFloat = 18
+        let spacing: CGFloat = 3
+        let totalWidth = max(badgeWidth, dotSize)
+        let totalHeight = badgeHeight + spacing + dotSize
+
+        bounds = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+        centerOffset = CGPoint(x: 0, y: -(totalHeight / 2) + (dotSize / 2))
+
+        badge.frame = CGRect(
+            x: (totalWidth - badgeWidth) / 2,
+            y: 0,
+            width: badgeWidth,
+            height: badgeHeight
+        )
+        badgeLabel.frame = badge.bounds
+        dot.frame = CGRect(
+            x: (totalWidth - dotSize) / 2,
+            y: badgeHeight + spacing,
+            width: dotSize,
+            height: dotSize
+        )
+        layer.zPosition = point.isCurrentCenter ? 20 : 10
+    }
+}
+
+final class TropicalOutlookAnnotation: MKPointAnnotation {
+    let item: TropicalSevenDayOutlookItem
+
+    init(item: TropicalSevenDayOutlookItem) {
+        self.item = item
+        super.init()
+        coordinate = CLLocationCoordinate2D(
+            latitude: item.centroid.latitude,
+            longitude: item.centroid.longitude
+        )
+        title = item.mapBadgeLabel
+    }
+}
+
+final class TropicalOutlookAnnotationView: MKAnnotationView {
+    static let reuseID = "TropicalOutlookAnnotationView"
+
+    private let pill = UIView()
+    private let dot = UIView()
+    private let label = UILabel()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        canShowCallout = false
+        isUserInteractionEnabled = true
+
+        pill.backgroundColor = UIColor(red: 13 / 255, green: 33 / 255, blue: 55 / 255, alpha: 0.92)
+        pill.layer.cornerRadius = 10
+        pill.layer.borderWidth = 1.25
+        pill.layer.shadowColor = UIColor.black.cgColor
+        pill.layer.shadowOpacity = 0.35
+        pill.layer.shadowRadius = 5
+        pill.layer.shadowOffset = CGSize(width: 0, height: 2)
+
+        dot.layer.cornerRadius = 3.5
+
+        label.font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
+        label.textColor = .white
+        label.numberOfLines = 1
+
+        pill.addSubview(dot)
+        pill.addSubview(label)
+        addSubview(pill)
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(item: TropicalSevenDayOutlookItem) {
+        let rgb = item.accentRGB
+        let accent = UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+        pill.layer.borderColor = accent.withAlphaComponent(0.92).cgColor
+        dot.backgroundColor = accent
+
+        label.text = item.mapBadgeLabel
+        let textSize = label.sizeThatFits(CGSize(width: 220, height: 18))
+        let dotSize: CGFloat = 7
+        let leftPad: CGFloat = 8
+        let gap: CGFloat = 5
+        let rightPad: CGFloat = 9
+        let pillWidth = leftPad + dotSize + gap + ceil(textSize.width) + rightPad
+        let pillHeight: CGFloat = 22
+
+        bounds = CGRect(x: 0, y: 0, width: pillWidth, height: pillHeight)
+        centerOffset = .zero
+        pill.frame = bounds
+        dot.frame = CGRect(x: leftPad, y: (pillHeight - dotSize) / 2, width: dotSize, height: dotSize)
+        label.frame = CGRect(
+            x: leftPad + dotSize + gap,
+            y: 0,
+            width: ceil(textSize.width),
+            height: pillHeight
+        )
+        layer.zPosition = 5
+    }
+}
+
 final class RadarPlaceAnnotation: MKPointAnnotation {}
 
 final class RadarDistanceAnnotation: MKPointAnnotation {
@@ -161,6 +394,7 @@ final class RadarDistanceAnnotationView: MKAnnotationView {
 final class NOAARadarLayer {
     let overlay = NOAAImageOverlay()
     var onSettled: ((String) -> Void)?
+    weak var satelliteOverlayProvider: SatelliteTileLayer?
 
     private struct ViewportSpec: Equatable {
         let mosaicID: String
@@ -466,9 +700,9 @@ final class NOAARadarLayer {
                 let cancelled = (error as? URLError)?.code == .cancelled
                 let png = data.flatMap(Self.pngData)
                 DispatchQueue.main.async {
-                    guard let self, self.active, activePreloadGen == self.preloadGeneration else { return }
+                    guard let self else { return }
                     self.inFlightPreloads.removeValue(forKey: key)
-                    guard !cancelled else { return }
+                    guard self.active, activePreloadGen == self.preloadGeneration, !cancelled else { return }
                     if error == nil, (200...299).contains(status), let png {
                         self.storeCache(key, data: png)
                     }
@@ -508,7 +742,12 @@ final class NOAARadarLayer {
             return
         }
         if listed { map.removeOverlay(overlay) }
-        map.addOverlay(overlay, level: .aboveRoads)
+        if let sat = satelliteOverlayProvider?.overlay,
+           map.overlays.contains(where: { ($0 as AnyObject) === sat }) {
+            map.insertOverlay(overlay, above: sat)
+        } else {
+            map.addOverlay(overlay, level: .aboveRoads)
+        }
     }
 
     private func storeCache(_ key: String, data: Data) {

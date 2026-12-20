@@ -20,8 +20,20 @@ struct RadarView: View {
     @State private var playbackSpeed: RadarPlaybackSpeed = .normal
     @State private var mapStyle: RadarMapStyle = .dark
     @State private var radarOpacity: Double = 0.85
-    @State private var alertsEnabled = true
 
+    @State private var satelliteLayer: SatelliteCloudLayer = .off
+    @State private var satelliteOpacity: Double = 0.60
+
+    @State private var tropicalEnabled = true
+    @State private var tropicalBundle: TropicalWeatherBundle = .empty
+    @State private var tropicalRevision = 0
+    @State private var lastTropicalFetch: Date?
+    @State private var selectedTropicalPoint: TropicalForecastPoint?
+    @State private var showTropicalSheet = false
+    @State private var focusTarget: RadarMapFocus?
+    @State private var focusToken = 0
+
+    @State private var alertsEnabled = true
     @State private var activeAlerts: [NWSRadarAlert] = []
     @State private var alertsRevision = 0
     @State private var lastAlertsFetch: Date?
@@ -81,6 +93,35 @@ struct RadarView: View {
         Locale.current.measurementSystem == .metric
     }
 
+    private var hasExtraActiveLayer: Bool {
+        satelliteLayer != .off || (tropicalEnabled && !tropicalBundle.isEmpty)
+    }
+
+    private var demoBounds: RadarBounds? {
+        guard NOAARadarCatalog.isDemoTropicalLaunch else { return nil }
+        return tropicalBundle.boundingRegion
+    }
+
+    private var creditTitle: String {
+        var parts: [String] = []
+        if mosaic != nil {
+            parts.append("NOAA / NWS MRMS")
+        }
+        if satelliteLayer != .off {
+            parts.append("GOES")
+        }
+        if tropicalEnabled && !tropicalBundle.isEmpty {
+            parts.append(mosaic == nil ? "NOAA / NHC" : "NHC")
+        }
+        if parts.isEmpty {
+            return "NOAA / NWS MRMS"
+        }
+        if parts == ["GOES"] {
+            return "GOES Satellite"
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         ZStack {
             RadarMapView(
@@ -89,6 +130,12 @@ struct RadarView: View {
                 layer: mapLayer,
                 mapStyle: mapStyle,
                 radarOpacity: radarOpacity,
+                satelliteLayer: isActive ? satelliteLayer : .off,
+                satelliteOpacity: satelliteOpacity,
+                tropicalBundle: tropicalEnabled ? tropicalBundle : .empty,
+                tropicalRevision: tropicalRevision,
+                demoTargetBounds: demoBounds,
+                focusTarget: focusTarget,
                 alerts: alertsEnabled ? activeAlerts : [],
                 alertsRevision: alertsRevision,
                 recenterToken: recenterToken,
@@ -120,11 +167,17 @@ struct RadarView: View {
                 },
                 onDismissDistancePin: {
                     distancePin = nil
+                },
+                onSelectTropicalPoint: { point in
+                    selectedTropicalPoint = point
+                },
+                onSelectTropicalOutlook: {
+                    showTropicalSheet = true
                 }
             )
             .ignoresSafeArea()
 
-            if mosaic == nil {
+            if mosaic == nil && !hasExtraActiveLayer {
                 unavailableBanner
             }
 
@@ -155,12 +208,31 @@ struct RadarView: View {
         .sheet(item: $selectedAlert) { alert in
             alertDetailSheet(alert)
         }
+        .sheet(item: $selectedTropicalPoint) { point in
+            tropicalDetailSheet(point)
+        }
+        .sheet(isPresented: $showTropicalSheet) {
+            TropicalSummarySheet(
+                bundle: tropicalBundle,
+                theme: theme,
+                onFocusCoordinate: { coord, spanDelta in
+                    focusToken += 1
+                    focusTarget = RadarMapFocus(coordinate: coord, spanDelta: spanDelta, token: focusToken)
+                    showTropicalSheet = false
+                },
+                onDismiss: {
+                    showTropicalSheet = false
+                }
+            )
+        }
         .task { await refreshLoop() }
         .onChange(of: isActive) { _, active in
             if active {
                 Task {
-                    await refreshNOAA(resetToLatest: false)
-                    await refreshAlertsIfNeeded(force: false)
+                    async let noaaTask: Void = refreshNOAA(resetToLatest: false)
+                    async let alertsTask: Void = refreshAlertsIfNeeded(force: false)
+                    async let tropicalTask: Void = refreshTropicalIfNeeded(force: false)
+                    _ = await (noaaTask, alertsTask, tropicalTask)
                 }
             } else {
                 setPlaying(false)
@@ -221,16 +293,32 @@ struct RadarView: View {
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                 }
+                if satelliteLayer != .off {
+                    Text("· \(satelliteLayer.shortLabel)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                        .lineLimit(1)
+                }
             }
 
             if mosaic == nil {
-                Text("Outside NOAA coverage")
-                    .font(.caption2)
-                    .foregroundStyle(theme.muted)
+                HStack(spacing: 6) {
+                    Text(hasExtraActiveLayer ? "Outside NOAA radar · Showing active layers" : "Outside NOAA coverage")
+                        .font(.caption2)
+                        .foregroundStyle(theme.muted)
+                    if tropicalEnabled && tropicalBundle.activeSystemCount > 0 {
+                        tropicalStatusButton
+                    }
+                }
             } else if radarLoading {
-                Text("Loading radar…")
-                    .font(.caption2)
-                    .foregroundStyle(theme.muted)
+                HStack(spacing: 6) {
+                    Text("Loading radar…")
+                        .font(.caption2)
+                        .foregroundStyle(theme.muted)
+                    if tropicalEnabled && tropicalBundle.activeSystemCount > 0 {
+                        tropicalStatusButton
+                    }
+                }
             } else if let status = frameStatus {
                 HStack(spacing: 5) {
                     Circle()
@@ -239,11 +327,19 @@ struct RadarView: View {
                     Text(status.text)
                         .font(.caption.weight(.medium).monospacedDigit())
                         .foregroundStyle(status.isLive ? theme.text : theme.muted)
+                    if tropicalEnabled && tropicalBundle.activeSystemCount > 0 {
+                        tropicalStatusButton
+                    }
                 }
             } else if let noaaError {
-                Text(noaaError)
-                    .font(.caption2)
-                    .foregroundStyle(theme.muted)
+                HStack(spacing: 6) {
+                    Text(noaaError)
+                        .font(.caption2)
+                        .foregroundStyle(theme.muted)
+                    if tropicalEnabled && tropicalBundle.activeSystemCount > 0 {
+                        tropicalStatusButton
+                    }
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -256,13 +352,60 @@ struct RadarView: View {
         )
     }
 
+    private var tropicalBadgeLabel: String {
+        if tropicalBundle.activeStormCount > 0 {
+            return "\(tropicalBundle.activeStormCount) Tropical"
+        }
+        return "\(tropicalBundle.sevenDayOutlooks.count) Outlook"
+    }
+
+    private var tropicalStatusButton: some View {
+        Button {
+            showTropicalSheet = true
+        } label: {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(theme.gold)
+                    .frame(width: 6, height: 6)
+                Text(tropicalBadgeLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.gold)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(theme.gold.opacity(0.14), in: Capsule())
+            .overlay(Capsule().stroke(theme.gold.opacity(0.45), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(tropicalBadgeLabel). Open active tropical systems and map key")
+    }
+
     private var floatingActionStack: some View {
         VStack(spacing: 8) {
-            floatingIconButton(
-                icon: .layers,
-                label: "Radar layers",
-                action: { showLayersSheet = true }
-            )
+            Button {
+                showLayersSheet = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    RadarVectorIcon(kind: .layers, size: 17)
+                        .foregroundStyle(theme.text)
+                        .frame(width: 40, height: 40)
+                        .background(floatingGlassBackground(cornerRadius: 12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(theme.cardStroke, lineWidth: 1)
+                        )
+
+                    if satelliteLayer != .off {
+                        Circle()
+                            .fill(theme.accent)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(theme.background, lineWidth: 1.5))
+                            .offset(x: 2, y: -2)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(satelliteLayer == .off ? "Radar layers" : "Radar layers, \(satelliteLayer.shortLabel) active")
 
             floatingIconButton(
                 icon: .recenter,
@@ -330,7 +473,9 @@ struct RadarView: View {
     private var bottomDock: some View {
         VStack(alignment: .leading, spacing: 10) {
             if mosaic == nil {
-                Text("NOAA radar covers the mainland United States, Alaska, Hawaii, the Caribbean, and Guam. This place is outside that coverage, so there is no radar image to play.")
+                Text(hasExtraActiveLayer
+                    ? "NOAA radar covers the mainland US, Alaska, Hawaii, the Caribbean, and Guam. Active satellite and tropical layers remain visible."
+                    : "NOAA radar covers the mainland United States, Alaska, Hawaii, the Caribbean, and Guam. This place is outside that coverage, so there is no radar image to play.")
                     .font(.caption)
                     .foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -472,11 +617,12 @@ struct RadarView: View {
 
     private var noaaCreditLink: some View {
         Link(destination: APIEndpoints.noaaRadarCredit) {
-            Text("NOAA / NWS MRMS")
+            Text(creditTitle)
                 .font(.caption2.weight(.semibold))
                 .underline()
+                .lineLimit(1)
         }
-        .accessibilityLabel("NOAA / NWS MRMS")
+        .accessibilityLabel(creditTitle)
         .accessibilityIdentifier("noaa-radar-credit")
     }
 
@@ -597,6 +743,96 @@ struct RadarView: View {
                             .buttonStyle(.plain)
                             .disabled(!available)
                         }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            SectionEyebrow(title: "Satellite Clouds")
+                            Spacer()
+                            if satelliteLayer != .off {
+                                Text(satelliteLayer.shortLabel)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.accent)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            ForEach(SatelliteCloudLayer.allCases) { layer in
+                                let selected = satelliteLayer == layer
+                                Button {
+                                    satelliteLayer = layer
+                                } label: {
+                                    VStack(spacing: 2) {
+                                        Text(layer.rawValue)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(selected ? theme.text : theme.muted)
+                                        Text(layer.subtitle)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(theme.faint)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        selected ? theme.glassStrong : theme.stat,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(selected ? theme.cardStroke : theme.statStroke, lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if satelliteLayer != .off {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("Satellite Opacity")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(theme.muted)
+                                    Spacer()
+                                    Text("\(Int((satelliteOpacity * 100).rounded()))%")
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(theme.text)
+                                }
+                                Slider(value: $satelliteOpacity, in: 0.20...1.0, step: 0.05)
+                                    .tint(theme.accent)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(theme.statStroke, lineWidth: 1)
+                            )
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionEyebrow(title: "Tropical & Hurricanes")
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("NHC Tracks, Cones & Outlooks")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(theme.text)
+                                Text(tropicalBundle.statusSummary)
+                                    .font(.caption)
+                                    .foregroundStyle(tropicalBundle.activeSystemCount > 0 ? theme.gold : theme.muted)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $tropicalEnabled)
+                                .labelsHidden()
+                                .tint(theme.accent)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(theme.statStroke, lineWidth: 1)
+                        )
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -908,6 +1144,41 @@ struct RadarView: View {
         }
     }
 
+    private func tropicalDetailSheet(_ point: TropicalForecastPoint) -> some View {
+        NavigationStack {
+            ScrollView {
+                TropicalDetailContent(
+                    point: point,
+                    theme: theme,
+                    onFocusMap: {
+                        focusToken += 1
+                        focusTarget = RadarMapFocus(coordinate: point.coordinate, spanDelta: 7.5, token: focusToken)
+                        selectedTropicalPoint = nil
+                    }
+                )
+                .padding(16)
+            }
+            .background(theme.background.ignoresSafeArea())
+            .navigationTitle("Tropical Cyclone")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        selectedTropicalPoint = nil
+                    } label: {
+                        RadarVectorIcon(kind: .close, size: 13)
+                            .foregroundStyle(theme.text)
+                            .frame(width: 28, height: 28)
+                    }
+                    .accessibilityLabel("Close storm details")
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .presentationBackground(theme.background)
+        .preferredColorScheme(.dark)
+    }
+
     private var alertsSummaryLine: String {
         if activeAlerts.isEmpty { return "No active polygon alerts" }
         let inView = visibleAlerts.count
@@ -992,14 +1263,18 @@ struct RadarView: View {
     ]
 
     private func refreshLoop() async {
-        await refreshNOAA(resetToLatest: false)
-        await refreshAlertsIfNeeded(force: true)
+        async let noaaTask: Void = refreshNOAA(resetToLatest: false)
+        async let alertsTask: Void = refreshAlertsIfNeeded(force: true)
+        async let tropicalTask: Void = refreshTropicalIfNeeded(force: true)
+        _ = await (noaaTask, alertsTask, tropicalTask)
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
             if Task.isCancelled { return }
             if isActive {
-                await refreshNOAA(resetToLatest: false)
-                await refreshAlertsIfNeeded(force: false)
+                async let noaaTask: Void = refreshNOAA(resetToLatest: false)
+                async let alertsTask: Void = refreshAlertsIfNeeded(force: false)
+                async let tropicalTask: Void = refreshTropicalIfNeeded(force: false)
+                _ = await (noaaTask, alertsTask, tropicalTask)
             }
         }
     }
@@ -1016,6 +1291,30 @@ struct RadarView: View {
         } catch {
             if activeAlerts.isEmpty {
                 lastAlertsFetch = nil
+            }
+        }
+    }
+
+    private func refreshTropicalIfNeeded(force: Bool) async {
+        if NOAARadarCatalog.isDemoTropicalLaunch {
+            if tropicalBundle.isEmpty {
+                tropicalBundle = NHCTropicalParser.demoBundle
+                tropicalRevision += 1
+                lastTropicalFetch = Date()
+            }
+            return
+        }
+        if !force, let lastTropicalFetch, Date().timeIntervalSince(lastTropicalFetch) < 300 {
+            return
+        }
+        do {
+            let fetched = try await NHCTropicalParser.fetchAll(userAgent: Secrets.nwsUserAgent)
+            tropicalBundle = fetched
+            tropicalRevision += 1
+            lastTropicalFetch = Date()
+        } catch {
+            if tropicalBundle.isEmpty {
+                lastTropicalFetch = nil
             }
         }
     }
@@ -1106,6 +1405,398 @@ struct RadarDistancePin: Equatable {
     let calloutText: String
 }
 
+struct RadarMapFocus: Equatable {
+    let coordinate: GeoCoordinate
+    let spanDelta: Double
+    let token: Int
+}
+
+private struct TropicalDetailContent: View {
+    let point: TropicalForecastPoint
+    let theme: JWPalette
+    var onFocusMap: (() -> Void)?
+
+    var body: some View {
+        let rgb = point.category.rgb
+        let tint = Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 10, height: 10)
+                Text(point.category.fullTitle.uppercased())
+                    .font(JWFont.eyebrow)
+                    .tracking(1.0)
+                    .foregroundStyle(tint)
+                Spacer()
+                Text(point.leadTitle)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.text)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(theme.glassStrong, in: Capsule())
+            }
+
+            Text(point.formattedStormName)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(theme.text)
+
+            if let timeLabel = point.timeLabel12h {
+                Text(timeLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.muted)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                metricTile(
+                    label: "Max Winds",
+                    value: point.maxWindMph.map { "\($0) mph" } ?? "—"
+                )
+                metricTile(
+                    label: "Gusts",
+                    value: point.gustMph.map { "\($0) mph" } ?? "—"
+                )
+                metricTile(
+                    label: "Pressure",
+                    value: point.mslpMb.map { "\(Int($0.rounded())) mb" } ?? "—"
+                )
+                metricTile(
+                    label: "Motion",
+                    value: point.motionSummary ?? "—"
+                )
+            }
+
+            if point.basin != nil || point.advisoryNumber != nil {
+                HStack {
+                    if let basin = point.basin {
+                        Text("Basin: \(basin)")
+                            .foregroundStyle(theme.muted)
+                    }
+                    Spacer()
+                    if let advisory = point.advisoryNumber {
+                        Text("Advisory \(advisory)")
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+                .font(.caption)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(theme.statStroke, lineWidth: 1)
+                )
+            }
+
+            if let onFocusMap {
+                Button(action: onFocusMap) {
+                    HStack(spacing: 6) {
+                        RadarVectorIcon(kind: .recenter, size: 14)
+                        Text("Center on Map")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(theme.text)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(theme.glassStrong, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(theme.cardStroke, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func metricTile(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(theme.muted)
+            Text(value)
+                .font(.headline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(theme.statStroke, lineWidth: 1)
+        )
+    }
+}
+
+private struct TropicalSummarySheet: View {
+    let bundle: TropicalWeatherBundle
+    let theme: JWPalette
+    let onFocusCoordinate: (GeoCoordinate, Double) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionEyebrow(title: "Active Systems")
+                        let storms = bundle.activeStormSummaries
+                        let outlooks = bundle.sevenDayOutlookItems
+
+                        if storms.isEmpty && outlooks.isEmpty {
+                            Text("No active tropical storms or 7-day development outlooks.")
+                                .font(.subheadline)
+                                .foregroundStyle(theme.muted)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(theme.statStroke, lineWidth: 1)
+                                )
+                        } else {
+                            ForEach(storms) { storm in
+                                NavigationLink {
+                                    ScrollView {
+                                        TropicalDetailContent(
+                                            point: storm,
+                                            theme: theme,
+                                            onFocusMap: {
+                                                onFocusCoordinate(storm.coordinate, 7.5)
+                                            }
+                                        )
+                                        .padding(16)
+                                    }
+                                    .background(theme.background.ignoresSafeArea())
+                                    .navigationTitle(storm.formattedStormName)
+                                    .navigationBarTitleDisplayMode(.inline)
+                                } label: {
+                                    stormRow(storm)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            ForEach(outlooks) { outlook in
+                                Button {
+                                    onFocusCoordinate(outlook.centroid, 8.0)
+                                } label: {
+                                    outlookRow(outlook)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionEyebrow(title: "Map Key")
+                        VStack(spacing: 10) {
+                            mapKeyRow(kind: .forecastConeAndTrack, title: "Forecast track & cone")
+                            mapKeyRow(kind: .pastTrack, title: "Past track")
+                            mapKeyRow(kind: .windField, title: "Wind field (34 / 50 / 64 kt)")
+                            mapKeyRow(kind: .watchWarning, title: "Hurricane & Tropical Storm watches/warnings")
+                            mapKeyRow(kind: .sevenDayOutlook, title: "7-day development outlook")
+                        }
+                        .padding(12)
+                        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(theme.statStroke, lineWidth: 1)
+                        )
+                    }
+                }
+                .padding(16)
+            }
+            .background(theme.background.ignoresSafeArea())
+            .navigationTitle("Tropical Systems")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: onDismiss) {
+                        RadarVectorIcon(kind: .close, size: 13)
+                            .foregroundStyle(theme.text)
+                            .frame(width: 28, height: 28)
+                    }
+                    .accessibilityLabel("Close tropical systems")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(theme.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private func stormRow(_ storm: TropicalForecastPoint) -> some View {
+        let rgb = storm.category.rgb
+        let tint = Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+        let windText = storm.maxWindMph.map { "\($0) mph" }
+        let summaryParts = [windText, storm.motionSummary].compactMap { $0 }
+
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(tint)
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(storm.mapBadgeLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.text)
+                if !summaryParts.isEmpty {
+                    Text(summaryParts.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                }
+            }
+            Spacer(minLength: 8)
+            RadarVectorIcon(kind: .chevronRight, size: 12)
+                .foregroundStyle(theme.faint)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(theme.statStroke, lineWidth: 1)
+        )
+    }
+
+    private func outlookRow(_ outlook: TropicalSevenDayOutlookItem) -> some View {
+        let rgb = outlook.accentRGB
+        let tint = Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(tint)
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(outlook.mapBadgeLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.text)
+                Text("\(outlook.risk) chance · \(outlook.basinTitle)")
+                    .font(.caption)
+                    .foregroundStyle(theme.muted)
+            }
+            Spacer(minLength: 8)
+            Text("Focus")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(theme.accent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(theme.chip, in: Capsule())
+                .overlay(Capsule().stroke(theme.chipStroke, lineWidth: 1))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(theme.statStroke, lineWidth: 1)
+        )
+    }
+
+    private func mapKeyRow(kind: TropicalMapKeySwatch.Kind, title: String) -> some View {
+        HStack(spacing: 12) {
+            TropicalMapKeySwatch(kind: kind)
+                .frame(width: 36, height: 20)
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private struct TropicalMapKeySwatch: View {
+    enum Kind {
+        case forecastConeAndTrack
+        case pastTrack
+        case windField
+        case watchWarning
+        case sevenDayOutlook
+    }
+
+    let kind: Kind
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+
+            switch kind {
+            case .forecastConeAndTrack:
+                var cone = Path()
+                cone.move(to: CGPoint(x: 4, y: h * 0.50))
+                cone.addLine(to: CGPoint(x: w - 3, y: 2))
+                cone.addLine(to: CGPoint(x: w - 3, y: h - 2))
+                cone.closeSubpath()
+                context.fill(cone, with: .color(Color.white.opacity(0.18)))
+                context.stroke(
+                    cone,
+                    with: .color(Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255).opacity(0.9)),
+                    style: StrokeStyle(lineWidth: 1.25, lineJoin: .round)
+                )
+                var track = Path()
+                track.move(to: CGPoint(x: 4, y: h * 0.50))
+                track.addLine(to: CGPoint(x: w - 5, y: h * 0.50))
+                context.stroke(track, with: .color(.white), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+                let dot = CGRect(x: 2, y: h * 0.50 - 2.5, width: 5, height: 5)
+                context.fill(Path(ellipseIn: dot), with: .color(.white))
+
+            case .pastTrack:
+                var past = Path()
+                past.move(to: CGPoint(x: 3, y: h * 0.65))
+                past.addQuadCurve(
+                    to: CGPoint(x: w - 3, y: h * 0.35),
+                    control: CGPoint(x: w * 0.50, y: h * 0.58)
+                )
+                context.stroke(
+                    past,
+                    with: .color(Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255).opacity(0.9)),
+                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round, dash: [4, 3.5])
+                )
+
+            case .windField:
+                let center = CGPoint(x: w * 0.50, y: h * 0.50)
+                let radii: [(CGFloat, Color)] = [
+                    (8.5, Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255)),
+                    (5.8, Color(red: 249 / 255, green: 115 / 255, blue: 22 / 255)),
+                    (3.2, Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255))
+                ]
+                for (r, color) in radii {
+                    let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+                    context.fill(Path(ellipseIn: rect), with: .color(color.opacity(0.18)))
+                    context.stroke(Path(ellipseIn: rect), with: .color(color.opacity(0.95)), lineWidth: 1.2)
+                }
+
+            case .watchWarning:
+                let colors: [(CGFloat, Color)] = [
+                    (h * 0.25, Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255)),
+                    (h * 0.52, Color(red: 249 / 255, green: 115 / 255, blue: 22 / 255)),
+                    (h * 0.79, Color(red: 34 / 255, green: 197 / 255, blue: 94 / 255))
+                ]
+                for (y, color) in colors {
+                    var seg = Path()
+                    seg.move(to: CGPoint(x: 4, y: y))
+                    seg.addLine(to: CGPoint(x: w - 4, y: y))
+                    context.stroke(seg, with: .color(color), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                }
+
+            case .sevenDayOutlook:
+                let box = CGRect(x: 4, y: 2.5, width: w - 8, height: h - 5)
+                let rounded = Path(roundedRect: box, cornerRadius: 4)
+                let orange = Color(red: 249 / 255, green: 115 / 255, blue: 22 / 255)
+                context.fill(rounded, with: .color(orange.opacity(0.20)))
+                context.stroke(
+                    rounded,
+                    with: .color(orange.opacity(0.95)),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 2.5])
+                )
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 private struct RadarVectorIcon: View {
     enum Kind {
         case play
@@ -1116,6 +1807,7 @@ private struct RadarVectorIcon: View {
         case recenter
         case alerts
         case close
+        case chevronRight
     }
 
     let kind: Kind
@@ -1221,6 +1913,13 @@ private struct RadarVectorIcon: View {
                 cross.move(to: CGPoint(x: w * 0.80, y: h * 0.20))
                 cross.addLine(to: CGPoint(x: w * 0.20, y: h * 0.80))
                 context.stroke(cross, with: .foreground, style: stroke)
+
+            case .chevronRight:
+                var chevron = Path()
+                chevron.move(to: CGPoint(x: w * 0.34, y: h * 0.18))
+                chevron.addLine(to: CGPoint(x: w * 0.68, y: h * 0.50))
+                chevron.addLine(to: CGPoint(x: w * 0.34, y: h * 0.82))
+                context.stroke(chevron, with: .foreground, style: stroke)
             }
         }
         .frame(width: size, height: size)
@@ -1245,6 +1944,12 @@ struct RadarMapView: UIViewRepresentable {
     let layer: Layer
     let mapStyle: RadarMapStyle
     let radarOpacity: Double
+    let satelliteLayer: SatelliteCloudLayer
+    let satelliteOpacity: Double
+    let tropicalBundle: TropicalWeatherBundle
+    let tropicalRevision: Int
+    let demoTargetBounds: RadarBounds?
+    let focusTarget: RadarMapFocus?
     let alerts: [NWSRadarAlert]
     let alertsRevision: Int
     let recenterToken: Int
@@ -1254,9 +1959,12 @@ struct RadarMapView: UIViewRepresentable {
     let onTapCoordinate: (GeoCoordinate) -> Void
     let onLongPressCoordinate: (GeoCoordinate) -> Void
     let onDismissDistancePin: () -> Void
+    let onSelectTropicalPoint: (TropicalForecastPoint) -> Void
+    let onSelectTropicalOutlook: () -> Void
 
     func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator()
+        coordinator.noaa.satelliteOverlayProvider = coordinator.satellite
         coordinator.noaa.onSettled = { [weak coordinator] token in
             coordinator?.onTilesSettled?(token)
         }
@@ -1291,6 +1999,8 @@ struct RadarMapView: UIViewRepresentable {
         coordinator.onTapCoordinate = onTapCoordinate
         coordinator.onLongPressCoordinate = onLongPressCoordinate
         coordinator.onDismissDistancePin = onDismissDistancePin
+        coordinator.onSelectTropicalPoint = onSelectTropicalPoint
+        coordinator.onSelectTropicalOutlook = onSelectTropicalOutlook
 
         if coordinator.lastMapStyle != mapStyle {
             applyMapStyle(mapStyle, to: map)
@@ -1301,7 +2011,22 @@ struct RadarMapView: UIViewRepresentable {
             abs(previous.latitude - coordinate.latitude) > 0.00001
                 || abs(previous.longitude - coordinate.longitude) > 0.00001
         } ?? true
-        if moved {
+
+        if let demoTargetBounds, !coordinator.didFrameDemo {
+            coordinator.didFrameDemo = true
+            let center = CLLocationCoordinate2D(
+                latitude: (demoTargetBounds.minLat + demoTargetBounds.maxLat) / 2,
+                longitude: (demoTargetBounds.minLon + demoTargetBounds.maxLon) / 2
+            )
+            let span = MKCoordinateSpan(
+                latitudeDelta: max(4.0, (demoTargetBounds.maxLat - demoTargetBounds.minLat) * 1.35),
+                longitudeDelta: max(4.0, (demoTargetBounds.maxLon - demoTargetBounds.minLon) * 1.35)
+            )
+            map.setRegion(MKCoordinateRegion(center: center, span: span), animated: false)
+            coordinator.lastCoordinate = coordinate
+            coordinator.lastRecenterToken = recenterToken
+            coordinator.notifyRegion(map)
+        } else if moved {
             map.setRegion(
                 MKCoordinateRegion(
                     center: coordinate,
@@ -1318,6 +2043,23 @@ struct RadarMapView: UIViewRepresentable {
                 MKCoordinateRegion(
                     center: coordinate,
                     span: MKCoordinateSpan(latitudeDelta: 1.2, longitudeDelta: 1.2)
+                ),
+                animated: true
+            )
+        }
+
+        if let focusTarget, coordinator.lastFocusToken != focusTarget.token {
+            coordinator.lastFocusToken = focusTarget.token
+            map.setRegion(
+                MKCoordinateRegion(
+                    center: CLLocationCoordinate2D(
+                        latitude: focusTarget.coordinate.latitude,
+                        longitude: focusTarget.coordinate.longitude
+                    ),
+                    span: MKCoordinateSpan(
+                        latitudeDelta: focusTarget.spanDelta,
+                        longitudeDelta: focusTarget.spanDelta
+                    )
                 ),
                 animated: true
             )
@@ -1348,15 +2090,33 @@ struct RadarMapView: UIViewRepresentable {
             coordinator.lastDistancePin = distancePin
         }
 
+        coordinator.satellite.sync(
+            mode: satelliteLayer,
+            opacity: satelliteOpacity,
+            radarOverlay: coordinator.noaa.overlay,
+            on: map
+        )
+
         let alertsKey = alerts.isEmpty ? -1 : alertsRevision
         if coordinator.lastAlertsKey != alertsKey {
             coordinator.syncAlertOverlays(alerts, on: map)
             coordinator.lastAlertsKey = alertsKey
         }
 
+        let tropicalKey = tropicalBundle.isEmpty ? -1 : tropicalRevision
+        if coordinator.lastTropicalKey != tropicalKey {
+            coordinator.syncTropical(tropicalBundle, on: map)
+            coordinator.lastTropicalKey = tropicalKey
+        }
+
         if abs(coordinator.radarOpacity - radarOpacity) > 0.001 {
             coordinator.radarOpacity = radarOpacity
             coordinator.noaa.applyOpacity(radarOpacity, on: map)
+        }
+
+        if abs(coordinator.satelliteOpacity - satelliteOpacity) > 0.001 {
+            coordinator.satelliteOpacity = satelliteOpacity
+            coordinator.satellite.applyOpacity(satelliteOpacity, on: map)
         }
 
         switch layer {
@@ -1404,22 +2164,31 @@ struct RadarMapView: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         let noaa = NOAARadarLayer()
+        let satellite = SatelliteTileLayer()
         var onTilesSettled: ((String) -> Void)?
         var onRegionChange: ((RadarBounds) -> Void)?
         var onTapCoordinate: ((GeoCoordinate) -> Void)?
         var onLongPressCoordinate: ((GeoCoordinate) -> Void)?
         var onDismissDistancePin: (() -> Void)?
+        var onSelectTropicalPoint: ((TropicalForecastPoint) -> Void)?
+        var onSelectTropicalOutlook: (() -> Void)?
 
         var lastCoordinate: CLLocationCoordinate2D?
         var lastTitle: String?
         var lastMapStyle: RadarMapStyle?
         var lastRecenterToken = 0
+        var lastFocusToken = 0
         var lastDistancePin: RadarDistancePin?
         var lastAlertsKey = -2
+        var lastTropicalKey = -2
+        var didFrameDemo = false
         var radarOpacity: Double = 0.85
+        var satelliteOpacity: Double = 0.60
 
         private var alertOverlays: [MKPolygon] = []
         private var alertCategories: [ObjectIdentifier: RadarAlertCategory] = [:]
+        private var tropicalOverlays: [MKOverlay] = []
+        private var tropicalStyles: [ObjectIdentifier: TropicalOverlayStyle] = [:]
 
         func syncAlertOverlays(_ alerts: [NWSRadarAlert], on map: MKMapView) {
             if !alertOverlays.isEmpty {
@@ -1432,20 +2201,7 @@ struct RadarMapView: UIViewRepresentable {
             var newPolygons: [MKPolygon] = []
             for alert in alerts {
                 for poly in alert.polygons {
-                    var outerCoords = poly.outer.map {
-                        CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
-                    }
-                    let holes = poly.holes.map { ring -> MKPolygon in
-                        var holeCoords = ring.map {
-                            CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
-                        }
-                        return MKPolygon(coordinates: &holeCoords, count: holeCoords.count)
-                    }
-                    let mkPoly = MKPolygon(
-                        coordinates: &outerCoords,
-                        count: outerCoords.count,
-                        interiorPolygons: holes.isEmpty ? nil : holes
-                    )
+                    let mkPoly = makeMKPolygon(poly)
                     alertCategories[ObjectIdentifier(mkPoly)] = alert.category
                     newPolygons.append(mkPoly)
                 }
@@ -1454,6 +2210,97 @@ struct RadarMapView: UIViewRepresentable {
             if !newPolygons.isEmpty {
                 map.addOverlays(newPolygons, level: .aboveLabels)
             }
+        }
+
+        func syncTropical(_ bundle: TropicalWeatherBundle, on map: MKMapView) {
+            if !tropicalOverlays.isEmpty {
+                map.removeOverlays(tropicalOverlays)
+                tropicalOverlays.removeAll()
+                tropicalStyles.removeAll()
+            }
+            let oldAnnotations = map.annotations.filter {
+                $0 is TropicalPointAnnotation || $0 is TropicalOutlookAnnotation
+            }
+            if !oldAnnotations.isEmpty {
+                map.removeAnnotations(oldAnnotations)
+            }
+            guard !bundle.isEmpty else { return }
+
+            var added: [MKOverlay] = []
+            let polygonGroups: [(TropicalPolygonOverlayData, TropicalOverlayStyle)] =
+                bundle.sevenDayOutlooks.map { data in
+                    if case .sevenDayOutlook(let risk, _) = data.kind {
+                        return (data, .sevenDayOutlook(risk: risk))
+                    }
+                    return (data, .sevenDayOutlook(risk: "Low"))
+                }
+                + bundle.windFields.map { data in
+                    if case .windField(let radii) = data.kind {
+                        return (data, .windField(radiiKt: radii))
+                    }
+                    return (data, .windField(radiiKt: 34))
+                }
+                + bundle.cones.map { ($0, .forecastCone) }
+
+            for (group, style) in polygonGroups {
+                for poly in group.polygons {
+                    let mkPoly = makeMKPolygon(poly)
+                    tropicalStyles[ObjectIdentifier(mkPoly)] = style
+                    added.append(mkPoly)
+                }
+            }
+
+            let lineGroups: [(TropicalLineOverlayData, TropicalOverlayStyle)] =
+                bundle.pastTracks.map { ($0, .pastTrack) }
+                + bundle.forecastTracks.map { ($0, .forecastTrack) }
+                + bundle.watchWarnings.map { data in
+                    if case .watchWarning(let kind) = data.kind {
+                        return (data, .watchWarning(kind))
+                    }
+                    return (data, .watchWarning(.tropicalStormWatch))
+                }
+
+            for (group, style) in lineGroups {
+                for segment in group.coordinates where segment.count >= 2 {
+                    var coords = segment.map {
+                        CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+                    }
+                    let line = MKPolyline(coordinates: &coords, count: coords.count)
+                    tropicalStyles[ObjectIdentifier(line)] = style
+                    added.append(line)
+                }
+            }
+
+            tropicalOverlays = added
+            if !added.isEmpty {
+                map.addOverlays(added, level: .aboveLabels)
+            }
+
+            let pointAnnotations: [MKAnnotation] = bundle.forecastPoints.map { TropicalPointAnnotation(point: $0) }
+            let outlookAnnotations: [MKAnnotation] = bundle.sevenDayOutlookItems.map {
+                TropicalOutlookAnnotation(item: $0)
+            }
+            let annotations = pointAnnotations + outlookAnnotations
+            if !annotations.isEmpty {
+                map.addAnnotations(annotations)
+            }
+        }
+
+        private func makeMKPolygon(_ poly: RadarAlertPolygon) -> MKPolygon {
+            var outerCoords = poly.outer.map {
+                CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+            }
+            let holes = poly.holes.map { ring -> MKPolygon in
+                var holeCoords = ring.map {
+                    CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+                }
+                return MKPolygon(coordinates: &holeCoords, count: holeCoords.count)
+            }
+            return MKPolygon(
+                coordinates: &outerCoords,
+                count: outerCoords.count,
+                interiorPolygons: holes.isEmpty ? nil : holes
+            )
         }
 
         func notifyRegion(_ mapView: MKMapView) {
@@ -1480,6 +2327,14 @@ struct RadarMapView: UIViewRepresentable {
                 created.alpha = CGFloat(radarOpacity)
                 return created
             }
+            if let tile = overlay as? MKTileOverlay {
+                let created = MKTileOverlayRenderer(tileOverlay: tile)
+                created.alpha = CGFloat(satelliteOpacity)
+                return created
+            }
+            if let style = tropicalStyles[ObjectIdentifier(overlay)] {
+                return tropicalRenderer(for: overlay, style: style)
+            }
             if let polygon = overlay as? MKPolygon {
                 let renderer = MKPolygonRenderer(polygon: polygon)
                 let category = alertCategories[ObjectIdentifier(polygon)] ?? .other
@@ -1493,7 +2348,89 @@ struct RadarMapView: UIViewRepresentable {
             return MKOverlayRenderer(overlay: overlay)
         }
 
+        private func tropicalRenderer(for overlay: MKOverlay, style: TropicalOverlayStyle) -> MKOverlayRenderer {
+            switch style {
+            case .forecastCone:
+                let renderer = MKPolygonRenderer(overlay: overlay)
+                renderer.fillColor = UIColor.white.withAlphaComponent(0.14)
+                renderer.strokeColor = UIColor(red: 251 / 255, green: 191 / 255, blue: 36 / 255, alpha: 0.88)
+                renderer.lineWidth = 2.0
+                return renderer
+
+            case .windField(let radii):
+                let renderer = MKPolygonRenderer(overlay: overlay)
+                let color: UIColor
+                let fillAlpha: CGFloat
+                if radii >= 64 {
+                    color = UIColor(red: 239 / 255, green: 68 / 255, blue: 68 / 255, alpha: 1)
+                    fillAlpha = 0.24
+                } else if radii >= 50 {
+                    color = UIColor(red: 249 / 255, green: 115 / 255, blue: 22 / 255, alpha: 1)
+                    fillAlpha = 0.18
+                } else {
+                    color = UIColor(red: 251 / 255, green: 191 / 255, blue: 36 / 255, alpha: 1)
+                    fillAlpha = 0.12
+                }
+                renderer.fillColor = color.withAlphaComponent(fillAlpha)
+                renderer.strokeColor = color.withAlphaComponent(0.78)
+                renderer.lineWidth = 1.25
+                return renderer
+
+            case .sevenDayOutlook(let risk):
+                let renderer = MKPolygonRenderer(overlay: overlay)
+                let rgb = TropicalSevenDayOutlookItem.accentRGB(forRisk: risk)
+                let color = UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+                renderer.fillColor = color.withAlphaComponent(0.18)
+                renderer.strokeColor = color.withAlphaComponent(0.88)
+                renderer.lineDashPattern = [5, 4]
+                renderer.lineWidth = 1.75
+                return renderer
+
+            case .forecastTrack:
+                let renderer = MKPolylineRenderer(overlay: overlay)
+                renderer.strokeColor = UIColor.white.withAlphaComponent(0.95)
+                renderer.lineWidth = 2.8
+                return renderer
+
+            case .pastTrack:
+                let renderer = MKPolylineRenderer(overlay: overlay)
+                renderer.strokeColor = UIColor(red: 203 / 255, green: 213 / 255, blue: 225 / 255, alpha: 0.78)
+                renderer.lineDashPattern = [5, 5]
+                renderer.lineWidth = 2.2
+                return renderer
+
+            case .watchWarning(let kind):
+                let renderer = MKPolylineRenderer(overlay: overlay)
+                let rgb = kind.rgb
+                renderer.strokeColor = UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 0.95)
+                renderer.lineWidth = 4.5
+                return renderer
+            }
+        }
+
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let tropical = annotation as? TropicalPointAnnotation {
+                let view = (mapView.dequeueReusableAnnotationView(withIdentifier: TropicalPointAnnotationView.reuseID)
+                    as? TropicalPointAnnotationView)
+                    ?? TropicalPointAnnotationView(
+                        annotation: annotation,
+                        reuseIdentifier: TropicalPointAnnotationView.reuseID
+                    )
+                view.annotation = annotation
+                view.configure(point: tropical.point)
+                return view
+            }
+            if let outlook = annotation as? TropicalOutlookAnnotation {
+                let view = (mapView.dequeueReusableAnnotationView(withIdentifier: TropicalOutlookAnnotationView.reuseID)
+                    as? TropicalOutlookAnnotationView)
+                    ?? TropicalOutlookAnnotationView(
+                        annotation: annotation,
+                        reuseIdentifier: TropicalOutlookAnnotationView.reuseID
+                    )
+                view.annotation = annotation
+                view.configure(item: outlook.item)
+                return view
+            }
             if annotation is RadarDistanceAnnotation {
                 let view = (mapView.dequeueReusableAnnotationView(withIdentifier: RadarDistanceAnnotationView.reuseID)
                     as? RadarDistanceAnnotationView)
@@ -1524,6 +2461,14 @@ struct RadarMapView: UIViewRepresentable {
             mapView.deselectAnnotation(view.annotation, animated: false)
             if view.annotation is RadarDistanceAnnotation {
                 onDismissDistancePin?()
+                return
+            }
+            if let tropical = view.annotation as? TropicalPointAnnotation {
+                onSelectTropicalPoint?(tropical.point)
+                return
+            }
+            if view.annotation is TropicalOutlookAnnotation {
+                onSelectTropicalOutlook?()
             }
         }
 

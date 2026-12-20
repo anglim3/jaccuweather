@@ -69,6 +69,41 @@ enum NOAARadarProduct: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum SatelliteCloudLayer: String, CaseIterable, Identifiable, Sendable {
+    case off = "Off"
+    case infrared = "Infrared"
+    case visible = "Visible"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .off: return "Off"
+        case .infrared: return "GOES IR"
+        case .visible: return "GOES Vis"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .off: return "Hidden"
+        case .infrared: return "Day & night (4 km)"
+        case .visible: return "Daytime (1 km)"
+        }
+    }
+
+    var tileURLTemplate: String? {
+        switch self {
+        case .off:
+            return nil
+        case .infrared:
+            return "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes-ir-4km-900913/{z}/{x}/{y}.png"
+        case .visible:
+            return "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes-vis-1km-900913/{z}/{x}/{y}.png"
+        }
+    }
+}
+
 enum RadarLoopWindow: Int, CaseIterable, Identifiable, Sendable {
     case oneHour = 1
     case twoHours = 2
@@ -342,6 +377,10 @@ enum NOAARadarCatalog {
         var id: String { stamp }
     }
 
+    static var isDemoTropicalLaunch: Bool {
+        ProcessInfo.processInfo.arguments.contains("-demoTropical")
+    }
+
     static func load(mosaic: NOAAMosaic, userAgent: String) async throws -> [Frame] {
         try await load(mosaic: mosaic, product: .baseReflectivity, userAgent: userAgent)
     }
@@ -482,6 +521,54 @@ struct RadarAlertPolygon: Equatable, Sendable {
             j = i
         }
         return inside
+    }
+
+    var unsignedAreaEstimate: Double {
+        abs(Self.signedRingArea(outer))
+    }
+
+    var centroid: GeoCoordinate? {
+        guard outer.count >= 3 else { return nil }
+        let ring: [GeoCoordinate]
+        if let first = outer.first, let last = outer.last,
+           abs(first.latitude - last.latitude) < 1e-9,
+           abs(first.longitude - last.longitude) < 1e-9,
+           outer.count > 3 {
+            ring = Array(outer.dropLast())
+        } else {
+            ring = outer
+        }
+        guard ring.count >= 3 else { return outer.first }
+        var twiceArea = 0.0
+        var lonSum = 0.0
+        var latSum = 0.0
+        for i in 0..<ring.count {
+            let p0 = ring[i]
+            let p1 = ring[(i + 1) % ring.count]
+            let cross = (p0.longitude * p1.latitude) - (p1.longitude * p0.latitude)
+            twiceArea += cross
+            lonSum += (p0.longitude + p1.longitude) * cross
+            latSum += (p0.latitude + p1.latitude) * cross
+        }
+        if abs(twiceArea) > 1e-9 {
+            let factor = 1.0 / (3.0 * twiceArea)
+            return GeoCoordinate(latitude: latSum * factor, longitude: lonSum * factor)
+        }
+        let count = Double(ring.count)
+        let avgLat = ring.reduce(0.0) { $0 + $1.latitude } / count
+        let avgLon = ring.reduce(0.0) { $0 + $1.longitude } / count
+        return GeoCoordinate(latitude: avgLat, longitude: avgLon)
+    }
+
+    private static func signedRingArea(_ coords: [GeoCoordinate]) -> Double {
+        guard coords.count >= 3 else { return 0 }
+        var sum = 0.0
+        for i in 0..<coords.count {
+            let p0 = coords[i]
+            let p1 = coords[(i + 1) % coords.count]
+            sum += (p0.longitude * p1.latitude) - (p1.longitude * p0.latitude)
+        }
+        return sum * 0.5
     }
 }
 
@@ -699,6 +786,972 @@ enum NWSRadarAlertsParser {
         let seconds = (hours * 3600) + (minutes * 60)
         return TimeZone(secondsFromGMT: iso[signRange] == "-" ? -seconds : seconds)
     }
+}
+
+enum NHCTropicalEndpoint {
+    static let mapServerBase = "https://mapservices.weather.noaa.gov/tropical/rest/services/tropical/NHC_tropical_weather_summary/MapServer"
+
+    enum LayerID: Int, CaseIterable, Sendable {
+        case potentialDevelopment = 3
+        case forecastPoints = 5
+        case forecastTrack = 6
+        case forecastCone = 7
+        case watchWarning = 8
+        case pastTrack = 11
+        case windField = 16
+    }
+
+    static func queryURL(layer: LayerID) -> URL {
+        URL(string: "\(mapServerBase)/\(layer.rawValue)/query?where=1%3D1&outFields=*&f=geojson")!
+    }
+}
+
+enum TropicalCategory: String, Equatable, Sendable {
+    case depression = "TD"
+    case tropicalStorm = "TS"
+    case hurricane1 = "Cat 1"
+    case hurricane2 = "Cat 2"
+    case hurricane3 = "Cat 3"
+    case hurricane4 = "Cat 4"
+    case hurricane5 = "Cat 5"
+    case postTropical = "Post-Trop"
+    case disturbance = "Low"
+
+    var shortBadge: String { rawValue }
+
+    var fullTitle: String {
+        switch self {
+        case .depression: return "Tropical Depression"
+        case .tropicalStorm: return "Tropical Storm"
+        case .hurricane1: return "Category 1 Hurricane"
+        case .hurricane2: return "Category 2 Hurricane"
+        case .hurricane3: return "Category 3 Hurricane"
+        case .hurricane4: return "Category 4 Hurricane"
+        case .hurricane5: return "Category 5 Hurricane"
+        case .postTropical: return "Post-Tropical Cyclone"
+        case .disturbance: return "Tropical Disturbance"
+        }
+    }
+
+    var rgb: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .hurricane5, .hurricane4, .hurricane3:
+            return (239 / 255, 68 / 255, 68 / 255)
+        case .hurricane2, .hurricane1:
+            return (249 / 255, 115 / 255, 22 / 255)
+        case .tropicalStorm:
+            return (56 / 255, 189 / 255, 248 / 255)
+        case .depression:
+            return (125 / 255, 211 / 255, 252 / 255)
+        case .postTropical:
+            return (148 / 255, 163 / 255, 184 / 255)
+        case .disturbance:
+            return (250 / 255, 204 / 255, 21 / 255)
+        }
+    }
+
+    static func classify(stormType: String?, ssnum: Double?, maxWindKt: Double?) -> TropicalCategory {
+        if let ss = ssnum, ss >= 1 {
+            let level = Int(ss.rounded())
+            switch level {
+            case 5...: return .hurricane5
+            case 4: return .hurricane4
+            case 3: return .hurricane3
+            case 2: return .hurricane2
+            case 1: return .hurricane1
+            default: break
+            }
+        }
+        let typeUpper = (stormType ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if typeUpper == "HU" || typeUpper == "MH" || typeUpper.contains("HURRICANE") {
+            if let wind = maxWindKt {
+                if wind >= 137 { return .hurricane5 }
+                if wind >= 113 { return .hurricane4 }
+                if wind >= 96 { return .hurricane3 }
+                if wind >= 83 { return .hurricane2 }
+            }
+            return .hurricane1
+        }
+        if typeUpper == "EX" || typeUpper == "PTC" || typeUpper.contains("POST") {
+            return .postTropical
+        }
+        if typeUpper == "TS" || typeUpper == "SS" || typeUpper.contains("TROPICAL STORM") {
+            return .tropicalStorm
+        }
+        if typeUpper == "TD" || typeUpper == "SD" || typeUpper.contains("DEPRESSION") {
+            return .depression
+        }
+        if typeUpper == "LO" || typeUpper == "DB" || typeUpper == "WV" {
+            return .disturbance
+        }
+        if let wind = maxWindKt {
+            if wind >= 137 { return .hurricane5 }
+            if wind >= 113 { return .hurricane4 }
+            if wind >= 96 { return .hurricane3 }
+            if wind >= 83 { return .hurricane2 }
+            if wind >= 64 { return .hurricane1 }
+            if wind >= 34 { return .tropicalStorm }
+            return .depression
+        }
+        return .disturbance
+    }
+}
+
+enum TropicalWatchWarningKind: String, Equatable, Sendable {
+    case hurricaneWarning = "HWR"
+    case hurricaneWatch = "HWA"
+    case tropicalStormWarning = "TWR"
+    case tropicalStormWatch = "TWA"
+
+    init(code: String?) {
+        let normalized = (code ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        self = TropicalWatchWarningKind(rawValue: normalized) ?? .tropicalStormWatch
+    }
+
+    var rgb: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .hurricaneWarning: return (239 / 255, 68 / 255, 68 / 255)
+        case .hurricaneWatch: return (249 / 255, 115 / 255, 22 / 255)
+        case .tropicalStormWarning: return (34 / 255, 197 / 255, 94 / 255)
+        case .tropicalStormWatch: return (250 / 255, 204 / 255, 21 / 255)
+        }
+    }
+}
+
+struct TropicalForecastPoint: Equatable, Identifiable, Sendable {
+    let id: String
+    let stormName: String
+    let stormNumber: Int?
+    let basin: String?
+    let stormType: String
+    let category: TropicalCategory
+    let coordinate: GeoCoordinate
+    let tauHours: Int
+    let maxWindKt: Double?
+    let gustKt: Double?
+    let mslpMb: Double?
+    let motionDegrees: Double?
+    let motionSpeedKt: Double?
+    let advisoryNumber: String?
+    let timeLabel12h: String?
+
+    var isCurrentCenter: Bool { tauHours == 0 }
+
+    var maxWindMph: Int? {
+        maxWindKt.map(NHCTropicalParser.knotsToMph)
+    }
+
+    var gustMph: Int? {
+        gustKt.map(NHCTropicalParser.knotsToMph)
+    }
+
+    var motionSummary: String? {
+        guard let dir = motionDegrees, dir.isFinite else { return nil }
+        let compass = RadarGeoMath.compassBearing16(degrees: dir)
+        if let speedKt = motionSpeedKt, speedKt.isFinite {
+            let mph = NHCTropicalParser.knotsToMph(speedKt)
+            return "\(compass) at \(mph) mph"
+        }
+        return compass
+    }
+
+    var leadTitle: String {
+        tauHours == 0 ? "Current Center" : "+\(tauHours)h Forecast"
+    }
+
+    var formattedStormName: String {
+        let trimmed = stormName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Unnamed System" : trimmed.capitalized
+    }
+
+    var mapBadgeLabel: String {
+        guard isCurrentCenter else {
+            return "+\(tauHours)h \(category.shortBadge)"
+        }
+        switch category {
+        case .hurricane1, .hurricane2, .hurricane3, .hurricane4, .hurricane5:
+            return "Hurricane \(formattedStormName) · \(category.shortBadge)"
+        case .tropicalStorm:
+            return "TS \(formattedStormName)"
+        case .depression:
+            return "TD \(formattedStormName)"
+        case .postTropical:
+            return "Post-Trop \(formattedStormName)"
+        case .disturbance:
+            return "Low \(formattedStormName)"
+        }
+    }
+}
+
+struct TropicalLineOverlayData: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case forecastTrack
+        case pastTrack
+        case watchWarning(TropicalWatchWarningKind)
+    }
+
+    let coordinates: [[GeoCoordinate]]
+    let kind: Kind
+    let stormName: String?
+}
+
+struct TropicalPolygonOverlayData: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case forecastCone
+        case windField(radiiKt: Int)
+        case sevenDayOutlook(risk: String, prob7Day: String?)
+    }
+
+    let polygons: [RadarAlertPolygon]
+    let kind: Kind
+    let stormName: String?
+
+    var primaryCentroid: GeoCoordinate? {
+        polygons.max { $0.unsignedAreaEstimate < $1.unsignedAreaEstimate }?.centroid
+    }
+}
+
+struct TropicalSevenDayOutlookItem: Equatable, Identifiable, Sendable {
+    let id: String
+    let basin: String?
+    let risk: String
+    let prob7Day: String?
+    let centroid: GeoCoordinate
+
+    var formattedProb7Day: String? {
+        guard let raw = prob7Day?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        if raw.contains("%") {
+            return raw
+        }
+        if Double(raw) != nil {
+            return "\(raw)%"
+        }
+        return raw
+    }
+
+    var mapBadgeLabel: String {
+        if let prob = formattedProb7Day {
+            return "7-Day Outlook · \(prob)"
+        }
+        return "7-Day Outlook"
+    }
+
+    var basinTitle: String {
+        switch (basin ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "AL": return "Atlantic Basin"
+        case "EP": return "East Pacific Basin"
+        case "CP": return "Central Pacific Basin"
+        case "": return "Tropical Basin"
+        default: return "\(basin ?? "") Basin"
+        }
+    }
+
+    var accentRGB: (r: Double, g: Double, b: Double) {
+        Self.accentRGB(forRisk: risk)
+    }
+
+    static func accentRGB(forRisk risk: String) -> (r: Double, g: Double, b: Double) {
+        let lower = risk.lowercased()
+        if lower.contains("high") {
+            return (239 / 255, 68 / 255, 68 / 255)
+        }
+        if lower.contains("medium") {
+            return (249 / 255, 115 / 255, 22 / 255)
+        }
+        return (251 / 255, 146 / 255, 60 / 255)
+    }
+}
+
+struct TropicalWeatherBundle: Equatable, Sendable {
+    var cones: [TropicalPolygonOverlayData] = []
+    var windFields: [TropicalPolygonOverlayData] = []
+    var sevenDayOutlooks: [TropicalPolygonOverlayData] = []
+    var forecastTracks: [TropicalLineOverlayData] = []
+    var pastTracks: [TropicalLineOverlayData] = []
+    var watchWarnings: [TropicalLineOverlayData] = []
+    var forecastPoints: [TropicalForecastPoint] = []
+
+    static let empty = TropicalWeatherBundle()
+
+    var isEmpty: Bool {
+        cones.isEmpty && windFields.isEmpty && sevenDayOutlooks.isEmpty
+            && forecastTracks.isEmpty && pastTracks.isEmpty
+            && watchWarnings.isEmpty && forecastPoints.isEmpty
+    }
+
+    var activeStormCount: Int {
+        var keys = Set<String>()
+        for point in forecastPoints {
+            if let num = point.stormNumber {
+                keys.insert("num:\(num)")
+            } else {
+                keys.insert("name:\(point.stormName.lowercased())")
+            }
+        }
+        if keys.isEmpty {
+            for cone in cones {
+                if let name = cone.stormName, !name.isEmpty {
+                    keys.insert("name:\(name.lowercased())")
+                }
+            }
+        }
+        return keys.count
+    }
+
+    var activeSystemCount: Int {
+        activeStormCount + sevenDayOutlooks.count
+    }
+
+    var statusSummary: String {
+        let count = activeSystemCount
+        if count == 0 {
+            return "No active tropical systems"
+        }
+        return "\(count) active"
+    }
+
+    var activeStormSummaries: [TropicalForecastPoint] {
+        var grouped: [String: [TropicalForecastPoint]] = [:]
+        var order: [String] = []
+        for point in forecastPoints {
+            let key = point.stormNumber.map { "num:\($0)" } ?? "name:\(point.stormName.lowercased())"
+            if grouped[key] == nil {
+                order.append(key)
+            }
+            grouped[key, default: []].append(point)
+        }
+        return order.compactMap { key in
+            guard let points = grouped[key] else { return nil }
+            return points.first(where: \.isCurrentCenter)
+                ?? points.min(by: { $0.tauHours < $1.tauHours })
+        }
+    }
+
+    var sevenDayOutlookItems: [TropicalSevenDayOutlookItem] {
+        sevenDayOutlooks.enumerated().compactMap { index, data in
+            guard case .sevenDayOutlook(let risk, let prob) = data.kind,
+                  let centroid = data.primaryCentroid else {
+                return nil
+            }
+            return TropicalSevenDayOutlookItem(
+                id: "outlook-\(index)-\(centroid.latitude)-\(centroid.longitude)",
+                basin: data.stormName,
+                risk: risk,
+                prob7Day: prob,
+                centroid: centroid
+            )
+        }
+    }
+
+    var boundingRegion: RadarBounds? {
+        var coords: [GeoCoordinate] = forecastPoints.map(\.coordinate)
+        for poly in cones + windFields + sevenDayOutlooks {
+            for ring in poly.polygons {
+                coords.append(contentsOf: ring.outer)
+            }
+        }
+        for line in forecastTracks + pastTracks + watchWarnings {
+            for segment in line.coordinates {
+                coords.append(contentsOf: segment)
+            }
+        }
+        guard let minLat = coords.map(\.latitude).min(),
+              let maxLat = coords.map(\.latitude).max(),
+              let minLon = coords.map(\.longitude).min(),
+              let maxLon = coords.map(\.longitude).max() else {
+            return nil
+        }
+        return RadarBounds(minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon)
+    }
+}
+
+enum NHCTropicalParser {
+    private static let knotsToMphFactor = 1.15077945
+
+    static func knotsToMph(_ knots: Double) -> Int {
+        Int((knots * knotsToMphFactor).rounded())
+    }
+
+    private struct FeatureCollection: Decodable {
+        let features: [Feature]
+    }
+
+    private struct Feature: Decodable {
+        let geometry: RawGeometry?
+        let properties: [String: JSONValue]?
+    }
+
+    private enum JSONValue: Decodable {
+        case string(String)
+        case number(Double)
+        case bool(Bool)
+        case null
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if container.decodeNil() {
+                self = .null
+            } else if let number = try? container.decode(Double.self) {
+                self = .number(number)
+            } else if let string = try? container.decode(String.self) {
+                self = .string(string)
+            } else if let bool = try? container.decode(Bool.self) {
+                self = .bool(bool)
+            } else {
+                self = .null
+            }
+        }
+
+        var stringValue: String? {
+            switch self {
+            case .string(let s):
+                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            case .number(let n):
+                if n.rounded() == n {
+                    return String(Int(n))
+                }
+                return String(n)
+            default:
+                return nil
+            }
+        }
+
+        var doubleValue: Double? {
+            switch self {
+            case .number(let n): return n.isFinite ? n : nil
+            case .string(let s):
+                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, let v = Double(trimmed), v.isFinite else { return nil }
+                return v
+            default:
+                return nil
+            }
+        }
+    }
+
+    private struct RawGeometry: Decodable {
+        let type: String
+        let polygons: [[[GeoCoordinate]]]
+        let lines: [[GeoCoordinate]]
+        let point: GeoCoordinate?
+
+        enum CodingKeys: String, CodingKey {
+            case type
+            case coordinates
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            type = try container.decode(String.self, forKey: .type)
+            switch type {
+            case "Point":
+                let pair = (try? container.decode([Double].self, forKey: .coordinates)) ?? []
+                point = Self.makeCoordinate(pair)
+                polygons = []
+                lines = []
+            case "LineString":
+                let raw = (try? container.decode([[Double]].self, forKey: .coordinates)) ?? []
+                let converted = Self.convertRing(raw)
+                lines = converted.count >= 2 ? [converted] : []
+                polygons = []
+                point = nil
+            case "MultiLineString":
+                let raw = (try? container.decode([[[Double]]].self, forKey: .coordinates)) ?? []
+                lines = raw.compactMap { segment in
+                    let converted = Self.convertRing(segment)
+                    return converted.count >= 2 ? converted : nil
+                }
+                polygons = []
+                point = nil
+            case "Polygon":
+                let raw = (try? container.decode([[[Double]]].self, forKey: .coordinates)) ?? []
+                let converted = Self.convertPolygon(raw)
+                polygons = converted.isEmpty ? [] : [converted]
+                lines = []
+                point = nil
+            case "MultiPolygon":
+                let raw = (try? container.decode([[[[Double]]]].self, forKey: .coordinates)) ?? []
+                polygons = raw.compactMap { rings in
+                    let converted = Self.convertPolygon(rings)
+                    return converted.isEmpty ? nil : converted
+                }
+                lines = []
+                point = nil
+            default:
+                polygons = []
+                lines = []
+                point = nil
+            }
+        }
+
+        private static func makeCoordinate(_ pair: [Double]) -> GeoCoordinate? {
+            guard pair.count >= 2 else { return nil }
+            let lon = pair[0]
+            let lat = pair[1]
+            guard lat.isFinite, lon.isFinite, lat >= -90, lat <= 90, lon >= -180, lon <= 180 else {
+                return nil
+            }
+            return GeoCoordinate(latitude: lat, longitude: lon)
+        }
+
+        private static func convertRing(_ raw: [[Double]]) -> [GeoCoordinate] {
+            raw.compactMap(makeCoordinate)
+        }
+
+        private static func convertPolygon(_ rawRings: [[[Double]]]) -> [[GeoCoordinate]] {
+            rawRings.compactMap { ring in
+                let coords = convertRing(ring)
+                return coords.count >= 3 ? coords : nil
+            }
+        }
+    }
+
+    static func parseLayer(
+        _ layer: NHCTropicalEndpoint.LayerID,
+        data: Data,
+        into bundle: inout TropicalWeatherBundle
+    ) throws {
+        let decoded = try JSONDecoder().decode(FeatureCollection.self, from: data)
+        for (index, feature) in decoded.features.enumerated() {
+            guard let geom = feature.geometry else { continue }
+            let props = feature.properties ?? [:]
+
+            switch layer {
+            case .forecastPoints:
+                let coord = geom.point ?? coordinateFromProps(props)
+                guard let coord else { continue }
+                let stormName = props["stormname"]?.stringValue ?? "Unnamed System"
+                let stormType = props["stormtype"]?.stringValue ?? props["dvlbl"]?.stringValue ?? "TS"
+                let ssnum = props["ssnum"]?.doubleValue
+                let maxWindKt = props["maxwind"]?.doubleValue
+                let gustKt = props["gust"]?.doubleValue
+                let mslpMb = props["mslp"]?.doubleValue.flatMap { $0 > 0 ? $0 : nil }
+                let tauHours = Int((props["tau"]?.doubleValue ?? props["fcstprd"]?.doubleValue ?? 0).rounded())
+                let stormNumber = props["stormnum"]?.doubleValue.map { Int($0.rounded()) }
+                let category = TropicalCategory.classify(
+                    stormType: stormType,
+                    ssnum: ssnum,
+                    maxWindKt: maxWindKt
+                )
+                let pointID = "\(stormName)-\(stormNumber ?? 0)-\(tauHours)-\(index)"
+                let time12h = formatAdvisoryTime12h(
+                    validTime: props["validtime"]?.stringValue,
+                    advDate: props["advdate"]?.stringValue,
+                    dateLabel: props["datelbl"]?.stringValue
+                )
+                bundle.forecastPoints.append(
+                    TropicalForecastPoint(
+                        id: pointID,
+                        stormName: stormName,
+                        stormNumber: stormNumber,
+                        basin: props["basin"]?.stringValue,
+                        stormType: stormType,
+                        category: category,
+                        coordinate: coord,
+                        tauHours: tauHours,
+                        maxWindKt: maxWindKt,
+                        gustKt: gustKt,
+                        mslpMb: mslpMb,
+                        motionDegrees: props["tcdir"]?.doubleValue,
+                        motionSpeedKt: props["tcspd"]?.doubleValue,
+                        advisoryNumber: props["advisnum"]?.stringValue,
+                        timeLabel12h: time12h
+                    )
+                )
+
+            case .forecastCone:
+                let polys = makeAlertPolygons(geom.polygons)
+                guard !polys.isEmpty else { continue }
+                bundle.cones.append(
+                    TropicalPolygonOverlayData(
+                        polygons: polys,
+                        kind: .forecastCone,
+                        stormName: props["stormname"]?.stringValue
+                    )
+                )
+
+            case .windField:
+                let polys = makeAlertPolygons(geom.polygons)
+                guard !polys.isEmpty else { continue }
+                let radii = Int((props["radii"]?.doubleValue ?? 34).rounded())
+                bundle.windFields.append(
+                    TropicalPolygonOverlayData(
+                        polygons: polys,
+                        kind: .windField(radiiKt: radii),
+                        stormName: props["stormid"]?.stringValue
+                    )
+                )
+
+            case .potentialDevelopment:
+                let polys = makeAlertPolygons(geom.polygons)
+                guard !polys.isEmpty else { continue }
+                let risk = props["risk7day"]?.stringValue ?? props["risk2day"]?.stringValue ?? "Low"
+                let prob = props["prob7day"]?.stringValue
+                bundle.sevenDayOutlooks.append(
+                    TropicalPolygonOverlayData(
+                        polygons: polys,
+                        kind: .sevenDayOutlook(risk: risk, prob7Day: prob),
+                        stormName: props["basin"]?.stringValue
+                    )
+                )
+
+            case .forecastTrack:
+                guard !geom.lines.isEmpty else { continue }
+                bundle.forecastTracks.append(
+                    TropicalLineOverlayData(
+                        coordinates: geom.lines,
+                        kind: .forecastTrack,
+                        stormName: props["stormname"]?.stringValue
+                    )
+                )
+
+            case .pastTrack:
+                guard !geom.lines.isEmpty else { continue }
+                bundle.pastTracks.append(
+                    TropicalLineOverlayData(
+                        coordinates: geom.lines,
+                        kind: .pastTrack,
+                        stormName: nil
+                    )
+                )
+
+            case .watchWarning:
+                guard !geom.lines.isEmpty else { continue }
+                let kind = TropicalWatchWarningKind(code: props["tcww"]?.stringValue)
+                bundle.watchWarnings.append(
+                    TropicalLineOverlayData(
+                        coordinates: geom.lines,
+                        kind: .watchWarning(kind),
+                        stormName: props["stormname"]?.stringValue
+                    )
+                )
+            }
+        }
+    }
+
+    static func fetchAll(userAgent: String) async throws -> TropicalWeatherBundle {
+        let layers = NHCTropicalEndpoint.LayerID.allCases
+        var bundle = TropicalWeatherBundle()
+        var successes = 0
+
+        try await withThrowingTaskGroup(of: (NHCTropicalEndpoint.LayerID, Data?).self) { group in
+            for layer in layers {
+                group.addTask {
+                    var request = URLRequest(url: NHCTropicalEndpoint.queryURL(layer: layer), timeoutInterval: 20)
+                    request.cachePolicy = .reloadIgnoringLocalCacheData
+                    request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+                    request.setValue("application/geo+json", forHTTPHeaderField: "Accept")
+                    do {
+                        let (data, response) = try await URLSession.shared.data(for: request)
+                        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                            return (layer, nil)
+                        }
+                        return (layer, data)
+                    } catch {
+                        return (layer, nil)
+                    }
+                }
+            }
+
+            for try await (layer, data) in group {
+                guard let data else { continue }
+                if (try? parseLayer(layer, data: data, into: &bundle)) != nil {
+                    successes += 1
+                }
+            }
+        }
+
+        if successes == 0 {
+            throw URLError(.cannotLoadFromNetwork)
+        }
+        return bundle
+    }
+
+    static func formatAdvisoryTime12h(
+        validTime: String?,
+        advDate: String?,
+        dateLabel: String?
+    ) -> String? {
+        if let validTime, let formatted = NWSRadarAlertsParser.format12HourClock(validTime) {
+            return formatted
+        }
+        if let advDate, let formatted = NWSRadarAlertsParser.format12HourClock(advDate) {
+            return formatted
+        }
+        if let advDate, let formatted = formatNHCSpaceUTC(advDate) {
+            return formatted
+        }
+        if let dateLabel {
+            let trimmed = dateLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return normalizeTo12HourLabel(trimmed)
+            }
+        }
+        return nil
+    }
+
+    private static func formatNHCSpaceUTC(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formats = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyyMMddHH"]
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(secondsFromGMT: 0)
+        for format in formats {
+            parser.dateFormat = format
+            if let date = parser.date(from: trimmed.replacingOccurrences(of: " UTC", with: "")) {
+                let out = DateFormatter()
+                out.locale = Locale(identifier: "en_US_POSIX")
+                out.timeZone = TimeZone(secondsFromGMT: 0)
+                out.dateFormat = "MMM d, h:mm a"
+                out.amSymbol = "AM"
+                out.pmSymbol = "PM"
+                return "\(out.string(from: date)) UTC"
+            }
+        }
+        return nil
+    }
+
+    private static func normalizeTo12HourLabel(_ label: String) -> String {
+        let patterns = ["h:mm a", "h a", "EEE h a", "EEE h:mm a"]
+        let upper = label.uppercased()
+        if upper.contains("AM") || upper.contains("PM") {
+            return label
+        }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        for fmt in ["HH:mm", "HHmm"] {
+            parser.dateFormat = fmt
+            if let date = parser.date(from: label) {
+                let out = DateFormatter()
+                out.locale = Locale(identifier: "en_US_POSIX")
+                out.dateFormat = patterns[0]
+                out.amSymbol = "AM"
+                out.pmSymbol = "PM"
+                return out.string(from: date)
+            }
+        }
+        return label
+    }
+
+    private static func coordinateFromProps(_ props: [String: JSONValue]) -> GeoCoordinate? {
+        guard let lat = props["lat"]?.doubleValue,
+              let lon = props["lon"]?.doubleValue,
+              lat >= -90, lat <= 90, lon >= -180, lon <= 180 else {
+            return nil
+        }
+        return GeoCoordinate(latitude: lat, longitude: lon)
+    }
+
+    private static func makeAlertPolygons(_ raw: [[[GeoCoordinate]]]) -> [RadarAlertPolygon] {
+        raw.compactMap { rings in
+            guard let outer = rings.first, outer.count >= 3 else { return nil }
+            return RadarAlertPolygon(outer: outer, holes: Array(rings.dropFirst()))
+        }
+    }
+
+    static var demoBundle: TropicalWeatherBundle {
+        var bundle = TropicalWeatherBundle()
+        let layers: [(NHCTropicalEndpoint.LayerID, String)] = [
+            (.forecastCone, demoConeGeoJSON),
+            (.forecastTrack, demoForecastTrackGeoJSON),
+            (.pastTrack, demoPastTrackGeoJSON),
+            (.windField, demoWindFieldGeoJSON),
+            (.watchWarning, demoWatchWarningGeoJSON),
+            (.potentialDevelopment, demoSevenDayGeoJSON),
+            (.forecastPoints, demoForecastPointsGeoJSON)
+        ]
+        for (layer, json) in layers {
+            try? parseLayer(layer, data: Data(json.utf8), into: &bundle)
+        }
+        return bundle
+    }
+
+    private static let demoConeGeoJSON = """
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [[
+              [-77.8, 25.0], [-77.1, 25.3], [-77.9, 27.6], [-79.2, 29.8],
+              [-80.4, 31.6], [-81.6, 31.0], [-80.6, 28.9], [-79.3, 26.8],
+              [-78.4, 24.9], [-77.8, 25.0]
+            ]]
+          },
+          "properties": { "stormname": "ELENA", "stormtype": "HU", "stormnum": 5, "advisnum": "14" }
+        }
+      ]
+    }
+    """
+
+    private static let demoForecastTrackGeoJSON = """
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "LineString",
+            "coordinates": [[-77.7, 25.3], [-78.8, 27.2], [-79.9, 29.2], [-80.9, 31.2]]
+          },
+          "properties": { "stormname": "ELENA", "stormtype": "HU", "stormnum": 5 }
+        }
+      ]
+    }
+    """
+
+    private static let demoPastTrackGeoJSON = """
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "LineString",
+            "coordinates": [[-73.2, 22.8], [-74.8, 23.6], [-76.3, 24.4], [-77.7, 25.3]]
+          },
+          "properties": { "stormtype": "HU", "stormnum": 5, "ss": 3 }
+        }
+      ]
+    }
+    """
+
+    private static let demoWindFieldGeoJSON = """
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [[
+              [-79.1, 25.3], [-78.7, 26.5], [-77.7, 26.9], [-76.4, 26.3],
+              [-76.2, 25.1], [-76.9, 24.0], [-78.1, 24.0], [-79.0, 24.6], [-79.1, 25.3]
+            ]]
+          },
+          "properties": { "radii": 34, "stormid": "AL052026" }
+        },
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [[
+              [-78.5, 25.3], [-78.2, 26.0], [-77.7, 26.2], [-76.9, 25.8],
+              [-76.8, 25.1], [-77.2, 24.5], [-78.0, 24.6], [-78.5, 25.3]
+            ]]
+          },
+          "properties": { "radii": 50, "stormid": "AL052026" }
+        },
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [[
+              [-78.1, 25.3], [-77.9, 25.7], [-77.6, 25.8], [-77.2, 25.5],
+              [-77.2, 25.0], [-77.6, 24.8], [-78.0, 25.0], [-78.1, 25.3]
+            ]]
+          },
+          "properties": { "radii": 64, "stormid": "AL052026" }
+        }
+      ]
+    }
+    """
+
+    private static let demoWatchWarningGeoJSON = """
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "LineString",
+            "coordinates": [[-80.1, 25.8], [-80.0, 26.7], [-80.3, 27.6], [-80.6, 28.4]]
+          },
+          "properties": { "stormname": "ELENA", "tcww": "HWR" }
+        },
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "LineString",
+            "coordinates": [[-80.6, 28.4], [-81.1, 29.5], [-81.4, 30.5]]
+          },
+          "properties": { "stormname": "ELENA", "tcww": "HWA" }
+        }
+      ]
+    }
+    """
+
+    private static let demoSevenDayGeoJSON = """
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [[
+              [-89.5, 22.0], [-86.0, 22.2], [-85.4, 24.6], [-88.8, 24.8], [-89.5, 22.0]
+            ]]
+          },
+          "properties": { "basin": "AL", "prob7day": "60%", "risk7day": "Medium" }
+        }
+      ]
+    }
+    """
+
+    private static let demoForecastPointsGeoJSON = """
+    {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "geometry": { "type": "Point", "coordinates": [-77.7, 25.3] },
+          "properties": {
+            "stormname": "ELENA", "stormtype": "HU", "ssnum": 3, "maxwind": 105,
+            "gust": 130, "mslp": 954, "tau": 0, "tcdir": 310, "tcspd": 12,
+            "basin": "AL", "advisnum": "14", "stormnum": 5,
+            "validtime": "2026-09-25T18:00:00Z", "datelbl": "2:00 PM"
+          }
+        },
+        {
+          "type": "Feature",
+          "geometry": { "type": "Point", "coordinates": [-78.8, 27.2] },
+          "properties": {
+            "stormname": "ELENA", "stormtype": "HU", "ssnum": 3, "maxwind": 100,
+            "gust": 120, "mslp": 958, "tau": 24, "tcdir": 325, "tcspd": 13,
+            "basin": "AL", "advisnum": "14", "stormnum": 5,
+            "validtime": "2026-09-26T18:00:00Z", "datelbl": "2:00 PM"
+          }
+        },
+        {
+          "type": "Feature",
+          "geometry": { "type": "Point", "coordinates": [-79.9, 29.2] },
+          "properties": {
+            "stormname": "ELENA", "stormtype": "HU", "ssnum": 2, "maxwind": 90,
+            "gust": 110, "mslp": 966, "tau": 48, "tcdir": 335, "tcspd": 14,
+            "basin": "AL", "advisnum": "14", "stormnum": 5,
+            "validtime": "2026-09-27T18:00:00Z", "datelbl": "2:00 PM"
+          }
+        },
+        {
+          "type": "Feature",
+          "geometry": { "type": "Point", "coordinates": [-80.9, 31.2] },
+          "properties": {
+            "stormname": "ELENA", "stormtype": "TS", "ssnum": 0, "maxwind": 55,
+            "gust": 70, "mslp": 988, "tau": 72, "tcdir": 340, "tcspd": 15,
+            "basin": "AL", "advisnum": "14", "stormnum": 5,
+            "validtime": "2026-09-28T18:00:00Z", "datelbl": "2:00 PM"
+          }
+        }
+      ]
+    }
+    """
 }
 
 enum RadarGeoMath {
