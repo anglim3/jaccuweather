@@ -407,41 +407,9 @@ struct RadarView: View {
 
     private var statusPill: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(model.locationName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.text)
-                    .lineLimit(1)
-                if weatherMapLayer != .none {
-                    Text("· \(weatherMapLayer.shortLabel)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                        .lineLimit(1)
-                } else if radarEnabled && mosaic != nil {
-                    Text("· \(effectiveProduct.shortLabel)")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(1)
-                }
-                if windEnabled {
-                    Text("· Wind")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                        .lineLimit(1)
-                }
-                if isobarsEnabled {
-                    Text("· Isobars")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.muted)
-                        .lineLimit(1)
-                }
-                if satelliteLayer != .off {
-                    Text("· \(satelliteLayer.shortLabel)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.accent)
-                        .lineLimit(1)
-                }
-            }
+            statusHeaderText
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
 
             if isForecastMode {
                 HStack(spacing: 5) {
@@ -513,6 +481,37 @@ struct RadarView: View {
                 .stroke(theme.cardStroke, lineWidth: 1)
                 .allowsHitTesting(false)
         )
+    }
+
+    private var statusHeaderText: Text {
+        var text = Text(model.locationName)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(theme.text)
+        if weatherMapLayer != .none {
+            text = text + Text(" ·\u{00A0}\(weatherMapLayer.shortLabel)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accent)
+        } else if radarEnabled && mosaic != nil {
+            text = text + Text(" ·\u{00A0}\(effectiveProduct.shortLabel)")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.muted)
+        }
+        if windEnabled {
+            text = text + Text(" ·\u{00A0}Wind")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accent)
+        }
+        if isobarsEnabled {
+            text = text + Text(" ·\u{00A0}Isobars")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.muted)
+        }
+        if satelliteLayer != .off {
+            text = text + Text(" ·\u{00A0}\(satelliteLayer.shortLabel)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accent)
+        }
+        return text
     }
 
     private var tropicalBadgeLabel: String {
