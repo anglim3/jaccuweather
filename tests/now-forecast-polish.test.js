@@ -67,15 +67,31 @@ test('HourlyStrip starts flush left without half-viewport sideInset and keeps ce
   assert.match(hourlyStrip, /proxy\.scrollTo\(id,\s*anchor:\s*\.center\)/);
 });
 
-test('Forecast chart X-axis labels align to ticks instead of centered: true', () => {
+test('Forecast and Snow chart Y-axis unit and values share the same trailing vertical', () => {
+  assert.match(theme, /static let yAxisValueWidth:\s*CGFloat\s*=\s*28/);
+  assert.match(theme, /func jwChartYAxisUnit\(/);
+  assert.match(theme, /chartYAxisLabel\(position:\s*\.topLeading,\s*alignment:\s*\.trailing,\s*spacing:\s*6\)/);
+  assert.match(theme, /\.frame\(width:\s*ForecastLayout\.yAxisValueWidth,\s*alignment:\s*\.trailing\)/);
+
+  const snowSection = currentView.slice(
+    currentView.indexOf('private func snowChart'),
+    currentView.indexOf('private func snowDayLabel')
+  );
+  assert.match(snowSection, /\.jwChartYAxisUnit\("in",\s*color:\s*theme\.muted\)/);
+  assert.match(snowSection, /AxisValueLabel\(horizontalSpacing:\s*0\)/);
+  assert.match(snowSection, /\.frame\(width:\s*ForecastLayout\.yAxisValueWidth,\s*alignment:\s*\.trailing\)/);
+
   const axisStyle = forecastView.slice(
     forecastView.indexOf('private struct ForecastAxisStyle'),
     forecastView.indexOf('private struct ChartScrubSurface')
   );
   assert.equal(axisStyle.includes('centered: true'), false);
-  assert.match(axisStyle, /AxisValueLabel\(centered:\s*false,\s*anchor:\s*\.top,\s*collisionResolution:\s*\.greedy\)/);
-  assert.match(axisStyle, /\.chartXScale\(range:\s*\.plotDimension\(startPadding:\s*8,\s*endPadding:\s*12\)\)/);
-  assert.match(axisStyle, /\.padding\(\.trailing,\s*4\)/);
+  assert.match(axisStyle, /\.jwChartYAxisUnit\(unit,\s*color:\s*theme\.text\.opacity\(0\.82\)\)/);
+  assert.match(axisStyle, /AxisValueLabel\(centered:\s*false,\s*anchor:\s*\.top,\s*collisionResolution:\s*\.disabled,\s*offsetsMarks:\s*false,\s*horizontalSpacing:\s*0\)/);
+  assert.match(axisStyle, /\.overlay\(alignment:\s*\.top\)/);
+  assert.match(axisStyle, /\.chartXScale\(range:\s*\.plotDimension\(startPadding:\s*16,\s*endPadding:\s*16\)\)/);
+  assert.match(axisStyle, /AxisValueLabel\(horizontalSpacing:\s*0\)/);
+  assert.match(axisStyle, /\.padding\(\.trailing,\s*ForecastLayout\.yAxisTrailingPadding\)/);
 });
 
 test('Now and Forecast polish guardrails: zero new SF Symbols, zero card gradients, untouched pbxproj', () => {

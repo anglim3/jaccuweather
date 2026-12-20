@@ -805,8 +805,7 @@ private struct StaticSingleSeriesChart: View, Equatable {
         }
         .chartLegend(.hidden)
         .chartYScale(domain: domain)
-        .chartYAxisLabel(unit)
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly, unit: unit))
     }
 }
 
@@ -865,8 +864,7 @@ private struct StaticRangeChart: View, Equatable {
             "High": highColor,
             "Low": lowColor
         ])
-        .chartYAxisLabel("°F")
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly, unit: "°F"))
     }
 }
 
@@ -907,8 +905,7 @@ private struct StaticWindChart: View, Equatable {
         .chartLegend(.hidden)
         .chartYScale(domain: domain)
         .chartForegroundStyleScale(["Speed": JWChart.wind, "Gust": JWChart.orange])
-        .chartYAxisLabel("mph")
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly, unit: "mph"))
     }
 }
 
@@ -937,8 +934,7 @@ private struct StaticCloudChart: View, Equatable {
             "High": theme.cloudHigh
         ])
         .chartYScale(domain: 0...100)
-        .chartYAxisLabel("%")
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly, unit: "%"))
     }
 }
 
@@ -970,8 +966,7 @@ private struct StaticTideChart: View, Equatable {
         }
         .chartLegend(.hidden)
         .chartYScale(domain: domain)
-        .chartYAxisLabel("ft")
-        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly))
+        .modifier(ForecastAxisStyle(theme: theme, hourly: hourly, unit: "ft"))
     }
 }
 
@@ -1733,25 +1728,30 @@ private enum ForecastDates {
 private struct ForecastAxisStyle: ViewModifier {
     let theme: JWPalette
     let hourly: Bool
+    let unit: String
 
     func body(content: Content) -> some View {
         content
             .chartPlotStyle { $0.background(.clear) }
-            .chartXScale(range: .plotDimension(startPadding: 8, endPadding: 12))
+            .chartXScale(range: .plotDimension(startPadding: 16, endPadding: 16))
+            .jwChartYAxisUnit(unit, color: theme.text.opacity(0.82))
             .chartXAxis {
                 AxisMarks(values: .stride(by: hourly ? .hour : .day, count: hourly ? 6 : 2, calendar: ForecastDates.calendar)) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: ForecastLayout.chartGridWidth, dash: ForecastLayout.chartGridDash)).foregroundStyle(theme.grid)
-                    AxisValueLabel(centered: false, anchor: .top, collisionResolution: .greedy) {
+                    AxisValueLabel(centered: false, anchor: .top, collisionResolution: .disabled, offsetsMarks: false, horizontalSpacing: 0) {
                         if let date = value.as(Date.self) {
-                            Text(ForecastDates.axisLabel(date, hourly: hourly))
-                                .font(ForecastType.axis)
-                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .multilineTextAlignment(.center)
-                                .foregroundStyle(theme.text.opacity(0.92))
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.75)
-                                .frame(height: ForecastLayout.xAxisLabelHeight, alignment: .top)
-                                .padding(.top, 4)
+                            Color.clear
+                                .frame(width: 1, height: ForecastLayout.xAxisLabelHeight)
+                                .overlay(alignment: .top) {
+                                    Text(ForecastDates.axisLabel(date, hourly: hourly))
+                                        .font(ForecastType.axis)
+                                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                                        .multilineTextAlignment(.center)
+                                        .foregroundStyle(theme.text.opacity(0.92))
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.top, 4)
+                                }
                         }
                     }
                 }
@@ -1759,7 +1759,7 @@ private struct ForecastAxisStyle: ViewModifier {
             .chartYAxis {
                 AxisMarks(position: .leading) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: ForecastLayout.chartGridWidth, dash: ForecastLayout.chartGridDash)).foregroundStyle(theme.grid)
-                    AxisValueLabel {
+                    AxisValueLabel(horizontalSpacing: 0) {
                         Text(ForecastDisplay.axisValue(value.as(Double.self)))
                             .font(ForecastType.axisValue)
                             .monospacedDigit()
@@ -1767,7 +1767,7 @@ private struct ForecastAxisStyle: ViewModifier {
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .frame(width: ForecastLayout.yAxisValueWidth, alignment: .trailing)
-                            .padding(.trailing, 4)
+                            .padding(.trailing, ForecastLayout.yAxisTrailingPadding)
                     }
                 }
             }

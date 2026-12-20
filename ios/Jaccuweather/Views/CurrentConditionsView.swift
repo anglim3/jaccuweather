@@ -251,7 +251,7 @@ struct CurrentConditionsView: View {
         }
         .chartLegend(.hidden)
         .chartYScale(domain: 0...upper)
-        .chartYAxisLabel("in")
+        .jwChartYAxisUnit("in", color: theme.muted)
         .chartXAxis {
             AxisMarks { value in
                 AxisValueLabel(anchor: .top) {
@@ -270,13 +270,15 @@ struct CurrentConditionsView: View {
             AxisMarks(position: .leading) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [3, 3]))
                     .foregroundStyle(theme.grid)
-                AxisValueLabel {
+                AxisValueLabel(horizontalSpacing: 0) {
                     Text(ForecastDisplay.axisValue(value.as(Double.self)))
                         .font(.caption2.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(theme.muted)
-                        .frame(width: 28, alignment: .trailing)
-                        .padding(.trailing, 4)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: ForecastLayout.yAxisValueWidth, alignment: .trailing)
+                        .padding(.trailing, ForecastLayout.yAxisTrailingPadding)
                 }
             }
         }

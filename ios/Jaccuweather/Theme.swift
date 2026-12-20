@@ -884,8 +884,9 @@ enum ForecastLayout {
     // so a longer unit or tick cannot resize the plot.
     static let chartHeight: CGFloat = 236
     /// Clears the fixed y-axis gutter so a corner badge sits on the plot.
-    static let badgeLeading: CGFloat = 52
-    static let yAxisValueWidth: CGFloat = 36
+    static let badgeLeading: CGFloat = 44
+    static let yAxisValueWidth: CGFloat = 28
+    static let yAxisTrailingPadding: CGFloat = 4
     static let xAxisLabelHeight: CGFloat = 32
     static let scrollEndPadding: CGFloat = 8
     static let chartLineWidth: CGFloat = 3
@@ -895,6 +896,21 @@ enum ForecastLayout {
     static let chartPointSize: CGFloat = 70
     static let legendDot: CGFloat = 8
     static let legendSpacing: CGFloat = 14
+}
+
+extension View {
+    /// Places the chart Y-axis unit directly above the Y-axis tick values, flush on the same trailing vertical.
+    func jwChartYAxisUnit(_ unit: String, color: Color) -> some View {
+        chartYAxisLabel(position: .topLeading, alignment: .trailing, spacing: 6) {
+            Text(unit)
+                .font(ForecastType.axisValue)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(width: ForecastLayout.yAxisValueWidth, alignment: .trailing)
+                .padding(.trailing, 2)
+        }
+    }
 }
 
 /// Text roles for the Forecast tab. Dynamic Type styles, so rows scale together.
