@@ -522,6 +522,54 @@ struct RadarAlertPolygon: Equatable, Sendable {
         }
         return inside
     }
+
+    var unsignedAreaEstimate: Double {
+        abs(Self.signedRingArea(outer))
+    }
+
+    var centroid: GeoCoordinate? {
+        guard outer.count >= 3 else { return nil }
+        let ring: [GeoCoordinate]
+        if let first = outer.first, let last = outer.last,
+           abs(first.latitude - last.latitude) < 1e-9,
+           abs(first.longitude - last.longitude) < 1e-9,
+           outer.count > 3 {
+            ring = Array(outer.dropLast())
+        } else {
+            ring = outer
+        }
+        guard ring.count >= 3 else { return outer.first }
+        var twiceArea = 0.0
+        var lonSum = 0.0
+        var latSum = 0.0
+        for i in 0..<ring.count {
+            let p0 = ring[i]
+            let p1 = ring[(i + 1) % ring.count]
+            let cross = (p0.longitude * p1.latitude) - (p1.longitude * p0.latitude)
+            twiceArea += cross
+            lonSum += (p0.longitude + p1.longitude) * cross
+            latSum += (p0.latitude + p1.latitude) * cross
+        }
+        if abs(twiceArea) > 1e-9 {
+            let factor = 1.0 / (3.0 * twiceArea)
+            return GeoCoordinate(latitude: latSum * factor, longitude: lonSum * factor)
+        }
+        let count = Double(ring.count)
+        let avgLat = ring.reduce(0.0) { $0 + $1.latitude } / count
+        let avgLon = ring.reduce(0.0) { $0 + $1.longitude } / count
+        return GeoCoordinate(latitude: avgLat, longitude: avgLon)
+    }
+
+    private static func signedRingArea(_ coords: [GeoCoordinate]) -> Double {
+        guard coords.count >= 3 else { return 0 }
+        var sum = 0.0
+        for i in 0..<coords.count {
+            let p0 = coords[i]
+            let p1 = coords[(i + 1) % coords.count]
+            sum += (p0.longitude * p1.latitude) - (p1.longitude * p0.latitude)
+        }
+        return sum * 0.5
+    }
 }
 
 struct NWSRadarAlert: Equatable, Identifiable, Sendable {
@@ -863,8 +911,8 @@ enum TropicalWatchWarningKind: String, Equatable, Sendable {
     var rgb: (r: Double, g: Double, b: Double) {
         switch self {
         case .hurricaneWarning: return (239 / 255, 68 / 255, 68 / 255)
-        case .hurricaneWatch: return (251 / 255, 113 / 255, 133 / 255)
-        case .tropicalStormWarning: return (56 / 255, 189 / 255, 248 / 255)
+        case .hurricaneWatch: return (249 / 255, 115 / 255, 22 / 255)
+        case .tropicalStormWarning: return (34 / 255, 197 / 255, 94 / 255)
         case .tropicalStormWatch: return (250 / 255, 204 / 255, 21 / 255)
         }
     }
@@ -910,6 +958,29 @@ struct TropicalForecastPoint: Equatable, Identifiable, Sendable {
     var leadTitle: String {
         tauHours == 0 ? "Current Center" : "+\(tauHours)h Forecast"
     }
+
+    var formattedStormName: String {
+        let trimmed = stormName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Unnamed System" : trimmed.capitalized
+    }
+
+    var mapBadgeLabel: String {
+        guard isCurrentCenter else {
+            return "+\(tauHours)h \(category.shortBadge)"
+        }
+        switch category {
+        case .hurricane1, .hurricane2, .hurricane3, .hurricane4, .hurricane5:
+            return "Hurricane \(formattedStormName) · \(category.shortBadge)"
+        case .tropicalStorm:
+            return "TS \(formattedStormName)"
+        case .depression:
+            return "TD \(formattedStormName)"
+        case .postTropical:
+            return "Post-Trop \(formattedStormName)"
+        case .disturbance:
+            return "Low \(formattedStormName)"
+        }
+    }
 }
 
 struct TropicalLineOverlayData: Equatable, Sendable {
@@ -934,6 +1005,64 @@ struct TropicalPolygonOverlayData: Equatable, Sendable {
     let polygons: [RadarAlertPolygon]
     let kind: Kind
     let stormName: String?
+
+    var primaryCentroid: GeoCoordinate? {
+        polygons.max { $0.unsignedAreaEstimate < $1.unsignedAreaEstimate }?.centroid
+    }
+}
+
+struct TropicalSevenDayOutlookItem: Equatable, Identifiable, Sendable {
+    let id: String
+    let basin: String?
+    let risk: String
+    let prob7Day: String?
+    let centroid: GeoCoordinate
+
+    var formattedProb7Day: String? {
+        guard let raw = prob7Day?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        if raw.contains("%") {
+            return raw
+        }
+        if Double(raw) != nil {
+            return "\(raw)%"
+        }
+        return raw
+    }
+
+    var mapBadgeLabel: String {
+        if let prob = formattedProb7Day {
+            return "7-Day Outlook · \(prob)"
+        }
+        return "7-Day Outlook"
+    }
+
+    var basinTitle: String {
+        switch (basin ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "AL": return "Atlantic Basin"
+        case "EP": return "East Pacific Basin"
+        case "CP": return "Central Pacific Basin"
+        case "": return "Tropical Basin"
+        default: return "\(basin ?? "") Basin"
+        }
+    }
+
+    var accentRGB: (r: Double, g: Double, b: Double) {
+        Self.accentRGB(forRisk: risk)
+    }
+
+    static func accentRGB(forRisk risk: String) -> (r: Double, g: Double, b: Double) {
+        let lower = risk.lowercased()
+        if lower.contains("high") {
+            return (239 / 255, 68 / 255, 68 / 255)
+        }
+        if lower.contains("medium") {
+            return (249 / 255, 115 / 255, 22 / 255)
+        }
+        return (251 / 255, 146 / 255, 60 / 255)
+    }
 }
 
 struct TropicalWeatherBundle: Equatable, Sendable {
@@ -982,6 +1111,39 @@ struct TropicalWeatherBundle: Equatable, Sendable {
             return "No active tropical systems"
         }
         return "\(count) active"
+    }
+
+    var activeStormSummaries: [TropicalForecastPoint] {
+        var grouped: [String: [TropicalForecastPoint]] = [:]
+        var order: [String] = []
+        for point in forecastPoints {
+            let key = point.stormNumber.map { "num:\($0)" } ?? "name:\(point.stormName.lowercased())"
+            if grouped[key] == nil {
+                order.append(key)
+            }
+            grouped[key, default: []].append(point)
+        }
+        return order.compactMap { key in
+            guard let points = grouped[key] else { return nil }
+            return points.first(where: \.isCurrentCenter)
+                ?? points.min(by: { $0.tauHours < $1.tauHours })
+        }
+    }
+
+    var sevenDayOutlookItems: [TropicalSevenDayOutlookItem] {
+        sevenDayOutlooks.enumerated().compactMap { index, data in
+            guard case .sevenDayOutlook(let risk, let prob) = data.kind,
+                  let centroid = data.primaryCentroid else {
+                return nil
+            }
+            return TropicalSevenDayOutlookItem(
+                id: "outlook-\(index)-\(centroid.latitude)-\(centroid.longitude)",
+                basin: data.stormName,
+                risk: risk,
+                prob7Day: prob,
+                centroid: centroid
+            )
+        }
     }
 
     var boundingRegion: RadarBounds? {

@@ -165,10 +165,10 @@ final class TropicalPointAnnotationView: MKAnnotationView {
         dot.layer.cornerRadius = dotSize / 2
         badge.layer.borderColor = color.withAlphaComponent(0.85).cgColor
 
-        let text = point.isCurrentCenter ? "\(point.category.shortBadge)" : "+\(point.tauHours)h \(point.category.shortBadge)"
+        let text = point.mapBadgeLabel
         badgeLabel.text = text
-        let textSize = badgeLabel.sizeThatFits(CGSize(width: 110, height: 18))
-        let badgeWidth = ceil(textSize.width) + 12
+        let textSize = badgeLabel.sizeThatFits(CGSize(width: 240, height: 18))
+        let badgeWidth = ceil(textSize.width) + 14
         let badgeHeight: CGFloat = 18
         let spacing: CGFloat = 3
         let totalWidth = max(badgeWidth, dotSize)
@@ -190,6 +190,86 @@ final class TropicalPointAnnotationView: MKAnnotationView {
             width: dotSize,
             height: dotSize
         )
+        layer.zPosition = point.isCurrentCenter ? 20 : 10
+    }
+}
+
+final class TropicalOutlookAnnotation: MKPointAnnotation {
+    let item: TropicalSevenDayOutlookItem
+
+    init(item: TropicalSevenDayOutlookItem) {
+        self.item = item
+        super.init()
+        coordinate = CLLocationCoordinate2D(
+            latitude: item.centroid.latitude,
+            longitude: item.centroid.longitude
+        )
+        title = item.mapBadgeLabel
+    }
+}
+
+final class TropicalOutlookAnnotationView: MKAnnotationView {
+    static let reuseID = "TropicalOutlookAnnotationView"
+
+    private let pill = UIView()
+    private let dot = UIView()
+    private let label = UILabel()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        canShowCallout = false
+        isUserInteractionEnabled = true
+
+        pill.backgroundColor = UIColor(red: 13 / 255, green: 33 / 255, blue: 55 / 255, alpha: 0.92)
+        pill.layer.cornerRadius = 10
+        pill.layer.borderWidth = 1.25
+        pill.layer.shadowColor = UIColor.black.cgColor
+        pill.layer.shadowOpacity = 0.35
+        pill.layer.shadowRadius = 5
+        pill.layer.shadowOffset = CGSize(width: 0, height: 2)
+
+        dot.layer.cornerRadius = 3.5
+
+        label.font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
+        label.textColor = .white
+        label.numberOfLines = 1
+
+        pill.addSubview(dot)
+        pill.addSubview(label)
+        addSubview(pill)
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(item: TropicalSevenDayOutlookItem) {
+        let rgb = item.accentRGB
+        let accent = UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+        pill.layer.borderColor = accent.withAlphaComponent(0.92).cgColor
+        dot.backgroundColor = accent
+
+        label.text = item.mapBadgeLabel
+        let textSize = label.sizeThatFits(CGSize(width: 220, height: 18))
+        let dotSize: CGFloat = 7
+        let leftPad: CGFloat = 8
+        let gap: CGFloat = 5
+        let rightPad: CGFloat = 9
+        let pillWidth = leftPad + dotSize + gap + ceil(textSize.width) + rightPad
+        let pillHeight: CGFloat = 22
+
+        bounds = CGRect(x: 0, y: 0, width: pillWidth, height: pillHeight)
+        centerOffset = .zero
+        pill.frame = bounds
+        dot.frame = CGRect(x: leftPad, y: (pillHeight - dotSize) / 2, width: dotSize, height: dotSize)
+        label.frame = CGRect(
+            x: leftPad + dotSize + gap,
+            y: 0,
+            width: ceil(textSize.width),
+            height: pillHeight
+        )
+        layer.zPosition = 5
     }
 }
 

@@ -86,11 +86,100 @@ struct RadarTropicalSatelliteCheck {
         check(currentPoint.isCurrentCenter, "tau 0 is current center")
         check(currentPoint.category == .hurricane3, "Cat 3 classification")
         check(currentPoint.category.shortBadge == "Cat 3", "Cat 3 badge")
+        check(currentPoint.mapBadgeLabel == "Hurricane Elena · Cat 3", "current hurricane pin label got \\(currentPoint.mapBadgeLabel)")
+        check(demo.forecastPoints[1].mapBadgeLabel == "+24h Cat 3", "+24h pin label got \\(demo.forecastPoints[1].mapBadgeLabel)")
+        check(demo.forecastPoints[2].mapBadgeLabel == "+48h Cat 2", "+48h pin label got \\(demo.forecastPoints[2].mapBadgeLabel)")
+        check(demo.forecastPoints[3].mapBadgeLabel == "+72h TS", "+72h pin label got \\(demo.forecastPoints[3].mapBadgeLabel)")
         check(currentPoint.maxWindMph == 121, "121 mph max wind")
         check(currentPoint.gustMph == 150, "150 mph gust")
         check(currentPoint.mslpMb == 954, "954 mb pressure")
         check(currentPoint.motionSummary == "NW at 14 mph", "motion summary got \\(currentPoint.motionSummary ?? "nil")")
         check(currentPoint.timeLabel12h == "Sep 25, 6:00 PM", "12h valid time got \\(currentPoint.timeLabel12h ?? "nil")")
+
+        let tsCenter = TropicalForecastPoint(
+            id: "ts-0",
+            stormName: "ALBERTO",
+            stormNumber: 1,
+            basin: "AL",
+            stormType: "TS",
+            category: .tropicalStorm,
+            coordinate: GeoCoordinate(latitude: 24.0, longitude: -90.0),
+            tauHours: 0,
+            maxWindKt: 45,
+            gustKt: 55,
+            mslpMb: 998,
+            motionDegrees: 270,
+            motionSpeedKt: 10,
+            advisoryNumber: "3",
+            timeLabel12h: nil
+        )
+        check(tsCenter.mapBadgeLabel == "TS Alberto", "TS current pin label got \\(tsCenter.mapBadgeLabel)")
+
+        let tdCenter = TropicalForecastPoint(
+            id: "td-0",
+            stormName: "TWO",
+            stormNumber: 2,
+            basin: "AL",
+            stormType: "TD",
+            category: .depression,
+            coordinate: GeoCoordinate(latitude: 20.0, longitude: -60.0),
+            tauHours: 0,
+            maxWindKt: 30,
+            gustKt: nil,
+            mslpMb: 1007,
+            motionDegrees: 290,
+            motionSpeedKt: 12,
+            advisoryNumber: "1",
+            timeLabel12h: nil
+        )
+        check(tdCenter.mapBadgeLabel == "TD Two", "TD current pin label got \\(tdCenter.mapBadgeLabel)")
+
+        check(demo.activeStormSummaries.count == 1, "1 active storm summary")
+        check(demo.activeStormSummaries[0].id == currentPoint.id, "summary picks tau 0 point")
+
+        // 6. 7-day outlook centroid & label formatting
+        check(demo.sevenDayOutlookItems.count == 1, "1 demo 7-day outlook item")
+        let demoOutlook = demo.sevenDayOutlookItems[0]
+        check(demoOutlook.mapBadgeLabel == "7-Day Outlook · 60%", "demo outlook label got \\(demoOutlook.mapBadgeLabel)")
+        check(demoOutlook.centroid.latitude > 22.0 && demoOutlook.centroid.latitude < 24.8, "centroid lat inside polygon")
+        check(demoOutlook.centroid.longitude > -89.5 && demoOutlook.centroid.longitude < -85.4, "centroid lon inside polygon")
+
+        let outlookSquareJSON = Data("""
+        {
+          "type": "FeatureCollection",
+          "features": [
+            {
+              "type": "Feature",
+              "geometry": {
+                "type": "Polygon",
+                "coordinates": [[
+                  [-80.0, 20.0], [-76.0, 20.0], [-76.0, 24.0], [-80.0, 24.0], [-80.0, 20.0]
+                ]]
+              },
+              "properties": { "basin": "AL", "prob7day": "40", "risk7day": "Medium" }
+            },
+            {
+              "type": "Feature",
+              "geometry": {
+                "type": "Polygon",
+                "coordinates": [[
+                  [-70.0, 15.0], [-68.0, 15.0], [-68.0, 17.0], [-70.0, 17.0], [-70.0, 15.0]
+                ]]
+              },
+              "properties": { "basin": "AL", "risk7day": "Low" }
+            }
+          ]
+        }
+        """.utf8)
+        var outlookBundle = TropicalWeatherBundle()
+        try! NHCTropicalParser.parseLayer(.potentialDevelopment, data: outlookSquareJSON, into: &outlookBundle)
+        check(outlookBundle.sevenDayOutlookItems.count == 2, "2 outlook items parsed")
+        let firstOutlook = outlookBundle.sevenDayOutlookItems[0]
+        check(abs(firstOutlook.centroid.latitude - 22.0) < 0.01, "square centroid lat 22.0 got \\(firstOutlook.centroid.latitude)")
+        check(abs(firstOutlook.centroid.longitude - (-78.0)) < 0.01, "square centroid lon -78.0 got \\(firstOutlook.centroid.longitude)")
+        check(firstOutlook.mapBadgeLabel == "7-Day Outlook · 40%", "numeric prob formatted with % got \\(firstOutlook.mapBadgeLabel)")
+        let secondOutlook = outlookBundle.sevenDayOutlookItems[1]
+        check(secondOutlook.mapBadgeLabel == "7-Day Outlook", "missing prob falls back to 7-Day Outlook got \\(secondOutlook.mapBadgeLabel)")
 
         // Category edge cases across TD, TS, Cat 1..Cat 5
         check(TropicalCategory.classify(stormType: "TD", ssnum: 0, maxWindKt: 30) == .depression, "TD")
@@ -182,6 +271,12 @@ test('satellite z-ordering, -demoTropical flag, and UI/code guardrails', () => {
   // -demoTropical flag exists and only triggers on explicit launch arg
   assert.match(modelSrc, /ProcessInfo\.processInfo\.arguments\.contains\("-demoTropical"\)/);
   assert.match(viewSrc, /NOAARadarCatalog\.isDemoTropicalLaunch/);
+
+  // Tappable Tropical summary sheet and 7-day outlook annotations
+  assert.match(viewSrc, /struct TropicalSummarySheet:\s*View/);
+  assert.match(viewSrc, /TropicalOutlookAnnotation/);
+  assert.match(overlaySrc, /class TropicalOutlookAnnotationView:\s*MKAnnotationView/);
+  assert.match(overlaySrc, /point\.mapBadgeLabel/);
 
   // Guardrails across all 3 radar files
   for (const [name, src] of [
