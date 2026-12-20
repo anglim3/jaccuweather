@@ -122,12 +122,15 @@ test('CloudTileProcessor, 3D realistic map, Retina feathered radar, and guardrai
   const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
   const viewSrc = fs.readFileSync(viewPath, 'utf8');
 
-  // 2.5D cloud processor + off-main processing queue + cached overlay reuse
+  // 2.5D cloud processor + off-main processing queue + custom MKOverlay + city-light suppression
   assert.match(overlaySrc, /enum CloudTileProcessor/);
   assert.match(overlaySrc, /boxBlur2Passes/);
+  assert.match(overlaySrc, /citySuppress/);
   assert.match(overlaySrc, /com\.jaccuweather\.cloud-tile-process/);
-  assert.match(overlaySrc, /overlayCache:\s*\[String:\s*CachedSatelliteTileOverlay\]/);
-  assert.match(overlaySrc, /maximumZ\s*=\s*mode\.maximumZoom/);
+  assert.match(overlaySrc, /class SatelliteCloudOverlay:\s*NSObject,\s*MKOverlay/);
+  assert.match(overlaySrc, /class SatelliteCloudRenderer:\s*MKOverlayRenderer/);
+  assert.match(overlaySrc, /compositeCache:\s*NSCache<NSString,\s*CGImage>/);
+  assert.match(overlaySrc, /maxZoom:\s*mode\.maximumZoom/);
 
   // Retina feathered WMS radar
   assert.match(overlaySrc, /maxWMSLongestEdge\s*=\s*1500/);

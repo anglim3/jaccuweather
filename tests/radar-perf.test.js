@@ -209,8 +209,9 @@ test('radar performance architecture: caches, concurrency, pre-warming, off-main
   const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
   const viewSrc = fs.readFileSync(viewPath, 'utf8');
 
-  // Satellite tile overlay: dedicated URLSession + URLCache + NSCache
-  assert.match(overlaySrc, /class CachedSatelliteTileOverlay:\s*MKTileOverlay/);
+  // Satellite cloud overlay: custom MKOverlay + dedicated URLSession + URLCache + NSCache
+  assert.match(overlaySrc, /class SatelliteCloudOverlay:\s*NSObject,\s*MKOverlay/);
+  assert.match(overlaySrc, /class SatelliteCloudRenderer:\s*MKOverlayRenderer/);
   assert.match(overlaySrc, /httpMaximumConnectionsPerHost\s*=\s*8/);
   assert.match(overlaySrc, /NSCache<NSString,\s*NSData>/);
 

@@ -273,9 +273,9 @@ test('satellite z-ordering, -demoTropical flag, and UI/code guardrails', () => {
   const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
   const viewSrc = fs.readFileSync(viewPath, 'utf8');
 
-  // Satellite sits below radar overlay and cannot replace map content
-  assert.match(overlaySrc, /canReplaceMapContent\s*=\s*false/);
-  assert.match(overlaySrc, /insertOverlay\(tile,\s*below:\s*radarOverlay\)/);
+  // Satellite sits below radar overlay (custom MKOverlay/MKOverlayRenderer)
+  assert.match(overlaySrc, /class SatelliteCloudOverlay:\s*NSObject,\s*MKOverlay/);
+  assert.match(overlaySrc, /insertOverlay\(overlay,\s*below:\s*radarOverlay\)/);
   assert.match(overlaySrc, /insertOverlay\(overlay,\s*above:\s*sat\)/);
 
   // -demoTropical flag exists and only triggers on explicit launch arg

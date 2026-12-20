@@ -3173,6 +3173,7 @@ struct RadarMapView: UIViewRepresentable {
                 RadarMapView.applyPitch(pending.enabled, center: pending.center, spanDelta: pending.spanDelta, animated: false, to: mapView)
             }
             noaa.regionDidChange()
+            satellite.regionDidChange(map: mapView)
             weatherController.regionDidChange(map: mapView)
             windController.regionDidChange(map: mapView, overlayView: windOverlayView)
             notifyRegion(mapView)
@@ -3196,8 +3197,8 @@ struct RadarMapView: UIViewRepresentable {
                 renderer.lineWidth = isMajor ? 1.75 : 1.2
                 return renderer
             }
-            if let tile = overlay as? MKTileOverlay {
-                let created = MKTileOverlayRenderer(tileOverlay: tile)
+            if overlay is SatelliteCloudOverlay {
+                let created = SatelliteCloudRenderer(overlay: overlay)
                 created.alpha = CGFloat(satelliteOpacity)
                 return created
             }
