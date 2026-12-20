@@ -455,11 +455,11 @@ struct CurrentConditionsView: View {
             }
             Spacer(minLength: 8)
             Text("\(reading.value)")
-                .font(.caption.weight(.semibold))
+                .font(.title3.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.7)
         }
         .jwMetricTile()
         .accessibilityElement(children: .combine)

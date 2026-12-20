@@ -8,7 +8,7 @@ const cards = path.join(root, 'ios/Jaccuweather/Resources/Icons/cards');
 
 test('iPhone humidity drop is a light Meteocon on navy', () => {
   const humidity = fs.readFileSync(path.join(cards, 'humidity.svg'), 'utf8');
-  assert.match(humidity, /id="Vector"[^>]*fill="#7DD3FC"/);
+  assert.match(humidity, /id="Vector"[^>]*fill="#DCE9F8"/);
   assert.match(humidity, /id="Label"[^>]*fill="#0D2137"/);
   assert.equal(humidity.includes('currentColor'), false);
   assert.equal(humidity.includes('linearGradient'), false);
@@ -16,8 +16,17 @@ test('iPhone humidity drop is a light Meteocon on navy', () => {
   const web = fs.readFileSync(path.join(root, 'public/icons/cards/humidity.svg'), 'utf8');
   assert.equal(web.includes('currentColor'), true);
 
-  for (const file of fs.readdirSync(cards).filter((name) => name.endsWith('.svg') && name !== 'humidity.svg')) {
+  const nowMonochrome = new Set([
+    'thermometer.svg',
+    'humidity.svg',
+    'wind.svg',
+    'uv-index.svg',
+    'barometer.svg',
+    'smoke.svg',
+  ]);
+  for (const file of fs.readdirSync(cards).filter((name) => name.endsWith('.svg') && !nowMonochrome.has(name))) {
     const svg = fs.readFileSync(path.join(cards, file), 'utf8');
+    assert.equal(svg.includes('#DCE9F8'), false, `${file} stays on its own colors`);
     assert.equal(svg.includes('#7DD3FC'), false, `${file} stays on its own colors`);
   }
 });

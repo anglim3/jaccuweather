@@ -1,23 +1,23 @@
-Card header icons in this directory are vendored from the Meteocons static fill
-set (https://github.com/basmilius/meteocons, package @meteocons/svg-static,
-version 0.1.0), copyright Bas Milius, licensed under the MIT License. These
-are the non-animated counterparts of the animated fill weather icons in
-../weather/. They are embedded by build.js and served by the Worker at
-/icons/cards/<name>.svg so the app never hotlinks a third-party icon host
-at runtime.
+Card header icons in this directory are vendored from the Meteocons static sets
+(https://github.com/basmilius/meteocons, package @meteocons/svg-static,
+version 0.1.0), copyright Bas Milius, licensed under the MIT License. The six
+Now metric card icons (thermometer, humidity, wind, uv-index, barometer, smoke)
+use the official static monochrome set tinted #DCE9F8 for dark navy glass
+(with #0D2137 cutout on the humidity % glyph); the remaining card icons use
+the static fill set. These are the non-animated counterparts of the animated
+fill weather icons in ../weather/.
 
 Mapping:
-- Feels Like -> thermometer.svg
-- Humidity -> humidity.svg (monochrome variant, fill="currentColor",
-  so the glyph renders in the header text color instead of the blue fill)
-- Wind -> wind.svg
-- UV Index -> uv-index.svg
+- Feels Like -> thermometer.svg (monochrome, #DCE9F8)
+- Humidity -> humidity.svg (monochrome, #DCE9F8 drop with #0D2137 % cutout)
+- Wind -> wind.svg (monochrome, #DCE9F8)
+- UV Index -> uv-index.svg (monochrome, #DCE9F8)
 - Sun -> sunrise.svg
-- Pressure -> barometer.svg
+- Pressure -> barometer.svg (monochrome, #DCE9F8)
 - Moon -> starry-night.svg (generic moon glyph; the pack has no single
   generic moon icon, only phase-specific ones, so the header stays
   phase-neutral and the card keeps showing the phase name)
-- Air Quality -> smoke.svg
+- Air Quality -> smoke.svg (monochrome, #DCE9F8)
 - Allergy -> pollen.svg (also used for the generic Pollen factor row and
   the allergy modal title)
 - Nice Weather -> clear-day.svg (static counterpart of the animated

@@ -22,14 +22,19 @@ function paletteOpacity(token) {
   return Number(match[1]);
 }
 
-test('JWPalette.dark lifts contrast and tile separation tokens', () => {
+test('JWPalette.dark keeps readable text contrast with calmed tile chrome', () => {
   assert.ok(paletteOpacity('faint') >= 0.65, 'faint opacity >= 0.65');
   assert.ok(paletteOpacity('muted') >= 0.80, 'muted opacity >= 0.80');
-  assert.ok(paletteOpacity('stat') >= 0.09, 'stat opacity >= 0.09');
-  assert.ok(paletteOpacity('statStroke') >= 0.14, 'statStroke opacity >= 0.14');
-  assert.ok(paletteOpacity('cardStroke') >= 0.25, 'cardStroke opacity >= 0.25');
-  assert.ok(paletteOpacity('divider') >= 0.14, 'divider opacity >= 0.14');
-  assert.ok(paletteOpacity('sunStroke') >= 0.30, 'sunStroke opacity >= 0.30');
+  const stat = paletteOpacity('stat');
+  assert.ok(stat >= 0.07 && stat <= 0.09, 'stat softened to calm glass fill');
+  const statStroke = paletteOpacity('statStroke');
+  assert.ok(statStroke >= 0.11 && statStroke <= 0.14, 'statStroke softened to calm border');
+  const cardStroke = paletteOpacity('cardStroke');
+  assert.ok(cardStroke >= 0.22 && cardStroke <= 0.26, 'cardStroke softened');
+  const divider = paletteOpacity('divider');
+  assert.ok(divider >= 0.12 && divider <= 0.15, 'divider softened');
+  const sunStroke = paletteOpacity('sunStroke');
+  assert.ok(sunStroke >= 0.25 && sunStroke <= 0.30, 'sunStroke softened');
 
   const metricTile = theme.slice(
     theme.indexOf('func jwMetricTile'),
@@ -38,6 +43,30 @@ test('JWPalette.dark lifts contrast and tile separation tokens', () => {
   assert.match(metricTile, /JWPalette\.dark\.stat/);
   assert.match(metricTile, /JWPalette\.dark\.statStroke/);
   assert.match(metricTile, /maxHeight:\s*\.infinity/);
+});
+
+test('Now metric card icons use unified Meteocons monochrome #DCE9F8 SVGs', () => {
+  const cardsDir = path.join(root, 'ios/Jaccuweather/Resources/Icons/cards');
+  const nowCardIcons = [
+    'thermometer.svg',
+    'humidity.svg',
+    'wind.svg',
+    'uv-index.svg',
+    'barometer.svg',
+    'smoke.svg',
+  ];
+  for (const file of nowCardIcons) {
+    const svg = fs.readFileSync(path.join(cardsDir, file), 'utf8');
+    assert.equal(svg.includes('#DCE9F8'), true, `${file} uses #DCE9F8 monochrome tint`);
+    assert.equal(svg.includes('currentColor'), false, `${file} resolves currentColor explicitly`);
+    assert.equal(svg.includes('linearGradient'), false, `${file} has no multi-color gradient`);
+    assert.equal(svg.includes('<animate'), false, `${file} stays static`);
+    assert.equal(svg.includes('<set'), false, `${file} stays static`);
+    assert.doesNotMatch(svg, /#(EF4444|DC2626|F59E0B|FBBF24|EA580C)/i, `${file} has no loud fill`);
+  }
+  const attribution = fs.readFileSync(path.join(cardsDir, 'ATTRIBUTION.txt'), 'utf8');
+  assert.match(attribution, /monochrome/i);
+  assert.match(attribution, /#DCE9F8/);
 });
 
 test('Now page Meteocons and Moon icons are larger and balanced', () => {
@@ -69,6 +98,12 @@ test('Now page Meteocons and Moon icons are larger and balanced', () => {
   assert.match(currentView, /\.stroke\(theme\.sunStroke,\s*style:\s*StrokeStyle\(lineWidth:\s*2\.5/);
   assert.match(currentView, /Text\("SUNRISE"\)\s*\.font\(\.caption\.weight\(\.medium\)\)/);
   assert.match(currentView, /Text\("SUNSET"\)\s*\.font\(\.caption\.weight\(\.medium\)\)/);
+
+  const aqiBlock = currentView.slice(
+    currentView.indexOf('private func airQualityRow'),
+    currentView.indexOf('private func severityColor')
+  );
+  assert.match(aqiBlock, /Text\("\\\(reading\.value\)"\)\s*\.font\(\.title3\.weight\(\.semibold\)\)\s*\.monospacedDigit\(\)/);
 });
 
 test('Now loading skeletons stay aligned with enlarged icon sizes', () => {
