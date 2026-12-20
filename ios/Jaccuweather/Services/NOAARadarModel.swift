@@ -385,6 +385,10 @@ enum NOAARadarCatalog {
         ProcessInfo.processInfo.arguments.contains("-demoWind")
     }
 
+    static var isDemoVentuskyLaunch: Bool {
+        ProcessInfo.processInfo.arguments.contains("-demoVentusky")
+    }
+
     static func load(mosaic: NOAAMosaic, userAgent: String) async throws -> [Frame] {
         try await load(mosaic: mosaic, product: .baseReflectivity, userAgent: userAgent)
     }
@@ -2082,5 +2086,719 @@ struct WindGridField: Equatable, Sendable {
         let v = y0 + (y1 - y0) * ty
 
         return WindVector(u: u, v: v, speedMph: hypot(u, v))
+    }
+}
+
+struct WeatherColorStop: Equatable, Sendable {
+    let value: Double
+    let r: Double
+    let g: Double
+    let b: Double
+    let a: Double
+}
+
+enum WeatherMapLayer: String, CaseIterable, Identifiable, Sendable {
+    case none = "Off"
+    case temperature = "Temperature"
+    case feelsLike = "Feels Like"
+    case windSpeed = "Wind Speed"
+    case windGusts = "Wind Gusts"
+    case humidity = "Humidity"
+    case pressure = "Air Pressure"
+    case cloudCover = "Cloud Cover"
+    case forecastPrecip = "Forecast Precip"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .none: return "Off"
+        case .temperature: return "Temp"
+        case .feelsLike: return "Feels"
+        case .windSpeed: return "Wind"
+        case .windGusts: return "Gusts"
+        case .humidity: return "Humidity"
+        case .pressure: return "Pressure"
+        case .cloudCover: return "Clouds"
+        case .forecastPrecip: return "Precip"
+        }
+    }
+
+    var unit: String {
+        switch self {
+        case .none: return ""
+        case .temperature, .feelsLike: return "°F"
+        case .windSpeed, .windGusts: return "mph"
+        case .humidity, .cloudCover: return "%"
+        case .pressure: return "hPa"
+        case .forecastPrecip: return "in/h"
+        }
+    }
+
+    var legendLabels: [String] {
+        switch self {
+        case .none:
+            return []
+        case .temperature, .feelsLike:
+            return ["0°", "32°", "65°", "95°+"]
+        case .windSpeed, .windGusts:
+            return ["0", "15", "30", "50+ mph"]
+        case .humidity:
+            return ["15%", "45%", "75%", "100%"]
+        case .pressure:
+            return ["980", "1005", "1020", "1040 hPa"]
+        case .cloudCover:
+            return ["0%", "35%", "70%", "100%"]
+        case .forecastPrecip:
+            return ["0", "0.1", "0.4", "1.0+ in/h"]
+        }
+    }
+
+    var colorStops: [WeatherColorStop] {
+        switch self {
+        case .none:
+            return []
+        case .temperature, .feelsLike:
+            return [
+                WeatherColorStop(value: -10, r: 109, g: 40, b: 217, a: 215),
+                WeatherColorStop(value: 15, r: 59, g: 130, b: 246, a: 210),
+                WeatherColorStop(value: 32, r: 56, g: 189, b: 248, a: 205),
+                WeatherColorStop(value: 50, r: 34, g: 197, b: 94, a: 200),
+                WeatherColorStop(value: 68, r: 250, g: 204, b: 21, a: 205),
+                WeatherColorStop(value: 82, r: 249, g: 115, b: 22, a: 215),
+                WeatherColorStop(value: 98, r: 239, g: 68, b: 68, a: 225),
+                WeatherColorStop(value: 112, r: 190, g: 24, b: 93, a: 230)
+            ]
+        case .windSpeed, .windGusts:
+            return [
+                WeatherColorStop(value: 0, r: 30, g: 58, b: 138, a: 110),
+                WeatherColorStop(value: 8, r: 56, g: 189, b: 248, a: 165),
+                WeatherColorStop(value: 18, r: 34, g: 197, b: 94, a: 190),
+                WeatherColorStop(value: 28, r: 250, g: 204, b: 21, a: 205),
+                WeatherColorStop(value: 40, r: 249, g: 115, b: 22, a: 220),
+                WeatherColorStop(value: 55, r: 239, g: 68, b: 68, a: 230),
+                WeatherColorStop(value: 75, r: 192, g: 38, b: 211, a: 235)
+            ]
+        case .humidity:
+            return [
+                WeatherColorStop(value: 15, r: 180, g: 83, b: 9, a: 160),
+                WeatherColorStop(value: 35, r: 250, g: 204, b: 21, a: 170),
+                WeatherColorStop(value: 55, r: 34, g: 197, b: 94, a: 185),
+                WeatherColorStop(value: 75, r: 6, g: 182, b: 212, a: 200),
+                WeatherColorStop(value: 95, r: 37, g: 99, b: 235, a: 215)
+            ]
+        case .pressure:
+            return [
+                WeatherColorStop(value: 980, r: 168, g: 85, b: 247, a: 210),
+                WeatherColorStop(value: 996, r: 59, g: 130, b: 246, a: 195),
+                WeatherColorStop(value: 1012, r: 34, g: 197, b: 94, a: 175),
+                WeatherColorStop(value: 1024, r: 250, g: 204, b: 21, a: 190),
+                WeatherColorStop(value: 1040, r: 239, g: 68, b: 68, a: 210)
+            ]
+        case .cloudCover:
+            return [
+                WeatherColorStop(value: 0, r: 15, g: 23, b: 42, a: 0),
+                WeatherColorStop(value: 25, r: 148, g: 163, b: 184, a: 75),
+                WeatherColorStop(value: 60, r: 203, g: 213, b: 225, a: 145),
+                WeatherColorStop(value: 100, r: 248, g: 250, b: 252, a: 210)
+            ]
+        case .forecastPrecip:
+            return [
+                WeatherColorStop(value: 0.0, r: 0, g: 0, b: 0, a: 0),
+                WeatherColorStop(value: 0.01, r: 56, g: 189, b: 248, a: 130),
+                WeatherColorStop(value: 0.08, r: 34, g: 197, b: 94, a: 185),
+                WeatherColorStop(value: 0.25, r: 250, g: 204, b: 21, a: 205),
+                WeatherColorStop(value: 0.50, r: 249, g: 115, b: 22, a: 220),
+                WeatherColorStop(value: 1.00, r: 239, g: 68, b: 68, a: 230)
+            ]
+        }
+    }
+
+    func rgba(for value: Double) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let stops = colorStops
+        guard let first = stops.first, let last = stops.last, value.isFinite else {
+            return (0, 0, 0, 0)
+        }
+        if value <= first.value {
+            return (
+                UInt8(clamping: Int(first.r.rounded())),
+                UInt8(clamping: Int(first.g.rounded())),
+                UInt8(clamping: Int(first.b.rounded())),
+                UInt8(clamping: Int(first.a.rounded()))
+            )
+        }
+        if value >= last.value {
+            return (
+                UInt8(clamping: Int(last.r.rounded())),
+                UInt8(clamping: Int(last.g.rounded())),
+                UInt8(clamping: Int(last.b.rounded())),
+                UInt8(clamping: Int(last.a.rounded()))
+            )
+        }
+        for idx in 0..<(stops.count - 1) {
+            let low = stops[idx]
+            let high = stops[idx + 1]
+            if value <= high.value {
+                let span = max(1e-9, high.value - low.value)
+                let t = (value - low.value) / span
+                let r = low.r + (high.r - low.r) * t
+                let g = low.g + (high.g - low.g) * t
+                let b = low.b + (high.b - low.b) * t
+                let a = low.a + (high.a - low.a) * t
+                return (
+                    UInt8(clamping: Int(r.rounded())),
+                    UInt8(clamping: Int(g.rounded())),
+                    UInt8(clamping: Int(b.rounded())),
+                    UInt8(clamping: Int(a.rounded()))
+                )
+            }
+        }
+        return (0, 0, 0, 0)
+    }
+}
+
+struct PointWeatherSample: Equatable, Sendable {
+    let temperatureF: Double
+    let apparentTemperatureF: Double
+    let humidityPercent: Double
+    let windSpeedMph: Double
+    let windDirectionDeg: Double
+    let windGustsMph: Double
+    let pressureHpa: Double
+    let cloudCoverPercent: Double
+    let precipitationInPerHour: Double
+    let windVector: WindVector
+
+    var windCompass16: String {
+        RadarGeoMath.compassBearing16(degrees: windDirectionDeg)
+    }
+}
+
+struct IsobarContourLine: Equatable, Sendable {
+    let pressureHpa: Int
+    let segments: [[GeoCoordinate]]
+}
+
+struct IsobarPressureCenter: Equatable, Identifiable, Sendable {
+    enum Kind: String, Equatable, Sendable {
+        case high = "H"
+        case low = "L"
+    }
+
+    let id: String
+    let kind: Kind
+    let pressureHpa: Int
+    let coordinate: GeoCoordinate
+}
+
+struct IsobarContourSet: Equatable, Sendable {
+    let contours: [IsobarContourLine]
+    let centers: [IsobarPressureCenter]
+
+    static let empty = IsobarContourSet(contours: [], centers: [])
+}
+
+struct WeatherForecastGrid: Equatable, Sendable {
+    struct HourSlice: Equatable, Sendable {
+        let temperature: [Double]
+        let apparentTemperature: [Double]
+        let humidity: [Double]
+        let windSpeed: [Double]
+        let windVectors: [WindVector]
+        let windGusts: [Double]
+        let pressureMsl: [Double]
+        let cloudCover: [Double]
+        let precipitation: [Double]
+
+        func values(for layer: WeatherMapLayer) -> [Double]? {
+            switch layer {
+            case .none: return nil
+            case .temperature: return temperature
+            case .feelsLike: return apparentTemperature
+            case .windSpeed: return windSpeed
+            case .windGusts: return windGusts
+            case .humidity: return humidity
+            case .pressure: return pressureMsl
+            case .cloudCover: return cloudCover
+            case .forecastPrecip: return precipitation
+            }
+        }
+    }
+
+    let rows: Int
+    let cols: Int
+    let minLat: Double
+    let maxLat: Double
+    let minLon: Double
+    let maxLon: Double
+    let hourTimestamps: [String]
+    let hours: [HourSlice]
+
+    private struct OpenMeteoForecastGridPoint: Decodable {
+        struct Hourly: Decodable {
+            let time: [String]?
+            let temperature_2m: [Double?]?
+            let apparent_temperature: [Double?]?
+            let relative_humidity_2m: [Double?]?
+            let wind_speed_10m: [Double?]?
+            let wind_direction_10m: [Double?]?
+            let wind_gusts_10m: [Double?]?
+            let pressure_msl: [Double?]?
+            let cloud_cover: [Double?]?
+            let precipitation: [Double?]?
+        }
+
+        let hourly: Hourly?
+    }
+
+    static func buildForecastGridURL(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        rows: Int = WindGridField.defaultRows,
+        cols: Int = WindGridField.defaultCols
+    ) -> URL? {
+        let grid = WindGridField.gridCoordinates(
+            minLat: minLat,
+            maxLat: maxLat,
+            minLon: minLon,
+            maxLon: maxLon,
+            rows: rows,
+            cols: cols
+        )
+        let posix = Locale(identifier: "en_US_POSIX")
+        let latCSV = grid.latitudes.map { String(format: "%.4f", locale: posix, $0) }.joined(separator: ",")
+        let lonCSV = grid.longitudes.map { String(format: "%.4f", locale: posix, $0) }.joined(separator: ",")
+        var components = URLComponents(string: "https://api.open-meteo.com/v1/forecast")
+        components?.queryItems = [
+            URLQueryItem(name: "latitude", value: latCSV),
+            URLQueryItem(name: "longitude", value: lonCSV),
+            URLQueryItem(
+                name: "hourly",
+                value: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover,precipitation"
+            ),
+            URLQueryItem(name: "forecast_days", value: "2"),
+            URLQueryItem(name: "temperature_unit", value: "fahrenheit"),
+            URLQueryItem(name: "wind_speed_unit", value: "mph"),
+            URLQueryItem(name: "precipitation_unit", value: "inch")
+        ]
+        return components?.url
+    }
+
+    static func parseOpenMeteoForecastGrid(
+        data: Data,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        rows: Int = WindGridField.defaultRows,
+        cols: Int = WindGridField.defaultCols
+    ) throws -> WeatherForecastGrid {
+        let safeRows = max(2, min(15, rows))
+        let safeCols = max(2, min(15, cols))
+        let clamped = WindGridField.clampBounds(minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon)
+        let decoder = JSONDecoder()
+        let items: [OpenMeteoForecastGridPoint]
+        if let list = try? decoder.decode([OpenMeteoForecastGridPoint].self, from: data) {
+            items = list
+        } else if let single = try? decoder.decode(OpenMeteoForecastGridPoint.self, from: data) {
+            items = [single]
+        } else {
+            throw URLError(.cannotParseResponse)
+        }
+
+        let pointCount = safeRows * safeCols
+        guard items.count == pointCount else {
+            throw URLError(.cannotParseResponse)
+        }
+
+        let timestamps = items.compactMap { $0.hourly?.time }.first(where: { !$0.isEmpty }) ?? []
+        let hourCount = timestamps.count
+        guard hourCount > 0 else {
+            throw URLError(.cannotParseResponse)
+        }
+
+        func value(_ list: [Double?]?, at index: Int, fallback: Double) -> Double {
+            guard let list, list.indices.contains(index), let val = list[index], val.isFinite else {
+                return fallback
+            }
+            return val
+        }
+
+        var slices: [HourSlice] = []
+        slices.reserveCapacity(hourCount)
+
+        for hour in 0..<hourCount {
+            var temp = [Double](repeating: 0, count: pointCount)
+            var apparent = [Double](repeating: 0, count: pointCount)
+            var humidity = [Double](repeating: 0, count: pointCount)
+            var windSpeed = [Double](repeating: 0, count: pointCount)
+            var windVectors = [WindVector]()
+            windVectors.reserveCapacity(pointCount)
+            var windGusts = [Double](repeating: 0, count: pointCount)
+            var pressure = [Double](repeating: 1013.25, count: pointCount)
+            var cloud = [Double](repeating: 0, count: pointCount)
+            var precip = [Double](repeating: 0, count: pointCount)
+
+            for idx in 0..<pointCount {
+                let h = items[idx].hourly
+                temp[idx] = value(h?.temperature_2m, at: hour, fallback: 0)
+                apparent[idx] = value(h?.apparent_temperature, at: hour, fallback: temp[idx])
+                humidity[idx] = min(100, max(0, value(h?.relative_humidity_2m, at: hour, fallback: 0)))
+                let speed = max(0, value(h?.wind_speed_10m, at: hour, fallback: 0))
+                let dir = value(h?.wind_direction_10m, at: hour, fallback: 0)
+                windSpeed[idx] = speed
+                windVectors.append(WindVector(speedMph: speed, directionDeg: dir))
+                windGusts[idx] = max(speed, value(h?.wind_gusts_10m, at: hour, fallback: speed))
+                pressure[idx] = value(h?.pressure_msl, at: hour, fallback: 1013.25)
+                cloud[idx] = min(100, max(0, value(h?.cloud_cover, at: hour, fallback: 0)))
+                precip[idx] = max(0, value(h?.precipitation, at: hour, fallback: 0))
+            }
+
+            slices.append(
+                HourSlice(
+                    temperature: temp,
+                    apparentTemperature: apparent,
+                    humidity: humidity,
+                    windSpeed: windSpeed,
+                    windVectors: windVectors,
+                    windGusts: windGusts,
+                    pressureMsl: pressure,
+                    cloudCover: cloud,
+                    precipitation: precip
+                )
+            )
+        }
+
+        return WeatherForecastGrid(
+            rows: safeRows,
+            cols: safeCols,
+            minLat: clamped.minLat,
+            maxLat: clamped.maxLat,
+            minLon: clamped.minLon,
+            maxLon: clamped.maxLon,
+            hourTimestamps: timestamps,
+            hours: slices
+        )
+    }
+
+    func windField(forHour hourIndex: Int) -> WindGridField? {
+        guard hours.indices.contains(hourIndex) else { return nil }
+        return WindGridField(
+            rows: rows,
+            cols: cols,
+            minLat: minLat,
+            maxLat: maxLat,
+            minLon: minLon,
+            maxLon: maxLon,
+            vectors: hours[hourIndex].windVectors
+        )
+    }
+
+    func interpolationWeights(lat: Double, lon: Double) -> (r0: Int, c0: Int, r1: Int, c1: Int, tx: Double, ty: Double)? {
+        guard rows >= 2, cols >= 2 else { return nil }
+        guard lat.isFinite, lon.isFinite, lat >= minLat, lat <= maxLat else { return nil }
+
+        let adjustedLon: Double
+        if lon >= minLon && lon <= maxLon {
+            adjustedLon = lon
+        } else if lon + 360.0 >= minLon && lon + 360.0 <= maxLon {
+            adjustedLon = lon + 360.0
+        } else if lon - 360.0 >= minLon && lon - 360.0 <= maxLon {
+            adjustedLon = lon - 360.0
+        } else {
+            return nil
+        }
+
+        let latSpan = maxLat - minLat
+        let lonSpan = maxLon - minLon
+        guard latSpan > 0, lonSpan > 0 else { return nil }
+
+        let fy = min(Double(rows - 1), max(0, ((lat - minLat) / latSpan) * Double(rows - 1)))
+        let fx = min(Double(cols - 1), max(0, ((adjustedLon - minLon) / lonSpan) * Double(cols - 1)))
+
+        let r0 = min(rows - 2, max(0, Int(floor(fy))))
+        let c0 = min(cols - 2, max(0, Int(floor(fx))))
+        let r1 = r0 + 1
+        let c1 = c0 + 1
+
+        return (r0, c0, r1, c1, fx - Double(c0), fy - Double(r0))
+    }
+
+    private func bilerp(_ values: [Double], _ w: (r0: Int, c0: Int, r1: Int, c1: Int, tx: Double, ty: Double)) -> Double {
+        let a = values[w.r0 * cols + w.c0]
+        let b = values[w.r0 * cols + w.c1]
+        let c = values[w.r1 * cols + w.c0]
+        let d = values[w.r1 * cols + w.c1]
+        let top = a + (b - a) * w.tx
+        let bottom = c + (d - c) * w.tx
+        return top + (bottom - top) * w.ty
+    }
+
+    func sampleLayerValue(
+        _ layer: WeatherMapLayer,
+        at lat: Double,
+        lon: Double,
+        hourIndex: Int
+    ) -> Double? {
+        guard hours.indices.contains(hourIndex),
+              let values = hours[hourIndex].values(for: layer),
+              values.count == rows * cols,
+              let w = interpolationWeights(lat: lat, lon: lon) else {
+            return nil
+        }
+        return bilerp(values, w)
+    }
+
+    func sampleWeather(at lat: Double, lon: Double, hourIndex: Int) -> PointWeatherSample? {
+        guard hours.indices.contains(hourIndex),
+              let w = interpolationWeights(lat: lat, lon: lon) else {
+            return nil
+        }
+        let slice = hours[hourIndex]
+        guard slice.temperature.count == rows * cols else { return nil }
+
+        let v00 = slice.windVectors[w.r0 * cols + w.c0]
+        let v01 = slice.windVectors[w.r0 * cols + w.c1]
+        let v10 = slice.windVectors[w.r1 * cols + w.c0]
+        let v11 = slice.windVectors[w.r1 * cols + w.c1]
+        let u0 = v00.u + (v01.u - v00.u) * w.tx
+        let u1 = v10.u + (v11.u - v10.u) * w.tx
+        let u = u0 + (u1 - u0) * w.ty
+        let y0 = v00.v + (v01.v - v00.v) * w.tx
+        let y1 = v10.v + (v11.v - v10.v) * w.tx
+        let v = y0 + (y1 - y0) * w.ty
+        let speed = hypot(u, v)
+        let windVector = WindVector(u: u, v: v, speedMph: speed)
+
+        var dirDeg = atan2(-u, -v) * 180.0 / .pi
+        if dirDeg < 0 { dirDeg += 360.0 }
+
+        return PointWeatherSample(
+            temperatureF: bilerp(slice.temperature, w),
+            apparentTemperatureF: bilerp(slice.apparentTemperature, w),
+            humidityPercent: bilerp(slice.humidity, w),
+            windSpeedMph: speed,
+            windDirectionDeg: dirDeg,
+            windGustsMph: max(speed, bilerp(slice.windGusts, w)),
+            pressureHpa: bilerp(slice.pressureMsl, w),
+            cloudCoverPercent: bilerp(slice.cloudCover, w),
+            precipitationInPerHour: bilerp(slice.precipitation, w),
+            windVector: windVector
+        )
+    }
+
+    func nearestHourIndex(to date: Date) -> Int {
+        guard !hourTimestamps.isEmpty else { return 0 }
+        var bestIndex = 0
+        var bestDelta = Double.greatestFiniteMagnitude
+        for (idx, stamp) in hourTimestamps.enumerated() {
+            guard let parsed = Self.parseOpenMeteoGMTDate(stamp) else { continue }
+            let delta = abs(parsed.timeIntervalSince(date))
+            if delta < bestDelta {
+                bestDelta = delta
+                bestIndex = idx
+            }
+        }
+        return bestIndex
+    }
+
+    static func parseOpenMeteoGMTDate(_ stamp: String) -> Date? {
+        let trimmed = stamp.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let d = iso.date(from: trimmed) { return d }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        df.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return df.date(from: trimmed)
+    }
+
+    func isobars(forHour hourIndex: Int, stepHpa: Int = 4) -> IsobarContourSet {
+        guard hours.indices.contains(hourIndex),
+              rows >= 2, cols >= 2,
+              hours[hourIndex].pressureMsl.count == rows * cols else {
+            return .empty
+        }
+        let pressures = hours[hourIndex].pressureMsl
+        guard let minP = pressures.min(), let maxP = pressures.max(), minP.isFinite, maxP.isFinite else {
+            return .empty
+        }
+
+        let step = max(1, stepHpa)
+        let latStep = (maxLat - minLat) / Double(rows - 1)
+        let lonStep = (maxLon - minLon) / Double(cols - 1)
+
+        func coord(row r: Double, col c: Double) -> GeoCoordinate {
+            GeoCoordinate(
+                latitude: minLat + r * latStep,
+                longitude: NOAAMosaic.normalizeLongitude(minLon + c * lonStep)
+            )
+        }
+
+        func interpPoint(
+            rA: Double, cA: Double, vA: Double,
+            rB: Double, cB: Double, vB: Double,
+            level: Double
+        ) -> GeoCoordinate {
+            let denom = vB - vA
+            let t = abs(denom) > 1e-9 ? min(1.0, max(0.0, (level - vA) / denom)) : 0.5
+            return coord(row: rA + (rB - rA) * t, col: cA + (cB - cA) * t)
+        }
+
+        let startLevel = Int(floor(minP / Double(step))) * step
+        let endLevel = Int(ceil(maxP / Double(step))) * step
+        var contourLines: [IsobarContourLine] = []
+
+        for levelInt in stride(from: startLevel, through: endLevel, by: step) {
+            let level = Double(levelInt)
+            var rawSegments: [(GeoCoordinate, GeoCoordinate)] = []
+
+            for r in 0..<(rows - 1) {
+                for c in 0..<(cols - 1) {
+                    let vBL = pressures[r * cols + c]
+                    let vBR = pressures[r * cols + (c + 1)]
+                    let vTR = pressures[(r + 1) * cols + (c + 1)]
+                    let vTL = pressures[(r + 1) * cols + c]
+
+                    var mask = 0
+                    if vBL >= level { mask |= 1 }
+                    if vBR >= level { mask |= 2 }
+                    if vTR >= level { mask |= 4 }
+                    if vTL >= level { mask |= 8 }
+                    if mask == 0 || mask == 15 { continue }
+
+                    let rf = Double(r)
+                    let cf = Double(c)
+                    func edgePoint(_ edge: Int) -> GeoCoordinate {
+                        switch edge {
+                        case 0:
+                            return interpPoint(rA: rf, cA: cf, vA: vBL, rB: rf, cB: cf + 1, vB: vBR, level: level)
+                        case 1:
+                            return interpPoint(rA: rf, cA: cf + 1, vA: vBR, rB: rf + 1, cB: cf + 1, vB: vTR, level: level)
+                        case 2:
+                            return interpPoint(rA: rf + 1, cA: cf + 1, vA: vTR, rB: rf + 1, cB: cf, vB: vTL, level: level)
+                        default:
+                            return interpPoint(rA: rf + 1, cA: cf, vA: vTL, rB: rf, cB: cf, vB: vBL, level: level)
+                        }
+                    }
+
+                    let edgePairs: [(Int, Int)]
+                    switch mask {
+                    case 1, 14: edgePairs = [(3, 0)]
+                    case 2, 13: edgePairs = [(0, 1)]
+                    case 3, 12: edgePairs = [(3, 1)]
+                    case 4, 11: edgePairs = [(1, 2)]
+                    case 5:
+                        let center = (vBL + vBR + vTR + vTL) * 0.25
+                        edgePairs = center >= level ? [(3, 2), (0, 1)] : [(3, 0), (1, 2)]
+                    case 6, 9: edgePairs = [(0, 2)]
+                    case 7, 8: edgePairs = [(3, 2)]
+                    case 10:
+                        let center = (vBL + vBR + vTR + vTL) * 0.25
+                        edgePairs = center >= level ? [(0, 3), (2, 1)] : [(0, 1), (2, 3)]
+                    default:
+                        edgePairs = []
+                    }
+
+                    for (eA, eB) in edgePairs {
+                        rawSegments.append((edgePoint(eA), edgePoint(eB)))
+                    }
+                }
+            }
+
+            if !rawSegments.isEmpty {
+                let chained = Self.chainSegments(rawSegments)
+                contourLines.append(IsobarContourLine(pressureHpa: levelInt, segments: chained))
+            }
+        }
+
+        var centers: [IsobarPressureCenter] = []
+        if rows >= 3, cols >= 3 {
+            for r in 1..<(rows - 1) {
+                for c in 1..<(cols - 1) {
+                    let centerVal = pressures[r * cols + c]
+                    var isMax = true
+                    var isMin = true
+                    for dr in -1...1 {
+                        for dc in -1...1 where dr != 0 || dc != 0 {
+                            let neighbor = pressures[(r + dr) * cols + (c + dc)]
+                            if neighbor >= centerVal { isMax = false }
+                            if neighbor <= centerVal { isMin = false }
+                        }
+                    }
+                    let rounded = Int(centerVal.rounded())
+                    if isMax && centerVal >= 1020.0 {
+                        centers.append(
+                            IsobarPressureCenter(
+                                id: "H-\(r)-\(c)-\(rounded)",
+                                kind: .high,
+                                pressureHpa: rounded,
+                                coordinate: coord(row: Double(r), col: Double(c))
+                            )
+                        )
+                    } else if isMin && centerVal <= 1004.0 {
+                        centers.append(
+                            IsobarPressureCenter(
+                                id: "L-\(r)-\(c)-\(rounded)",
+                                kind: .low,
+                                pressureHpa: rounded,
+                                coordinate: coord(row: Double(r), col: Double(c))
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        return IsobarContourSet(contours: contourLines, centers: centers)
+    }
+
+    private static func chainSegments(_ segments: [(GeoCoordinate, GeoCoordinate)]) -> [[GeoCoordinate]] {
+        var remaining = segments
+        var polylines: [[GeoCoordinate]] = []
+        let eps = 1e-4
+
+        func matches(_ a: GeoCoordinate, _ b: GeoCoordinate) -> Bool {
+            abs(a.latitude - b.latitude) < eps && abs(a.longitude - b.longitude) < eps
+        }
+
+        while !remaining.isEmpty {
+            let first = remaining.removeFirst()
+            var chain = [first.0, first.1]
+            var extended = true
+            while extended {
+                extended = false
+                for idx in remaining.indices {
+                    let seg = remaining[idx]
+                    if matches(chain.last!, seg.0) {
+                        chain.append(seg.1)
+                        remaining.remove(at: idx)
+                        extended = true
+                        break
+                    } else if matches(chain.last!, seg.1) {
+                        chain.append(seg.0)
+                        remaining.remove(at: idx)
+                        extended = true
+                        break
+                    } else if matches(chain.first!, seg.1) {
+                        chain.insert(seg.0, at: 0)
+                        remaining.remove(at: idx)
+                        extended = true
+                        break
+                    } else if matches(chain.first!, seg.0) {
+                        chain.insert(seg.1, at: 0)
+                        remaining.remove(at: idx)
+                        extended = true
+                        break
+                    }
+                }
+            }
+            polylines.append(chain)
+        }
+        return polylines
     }
 }

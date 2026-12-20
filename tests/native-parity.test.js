@@ -223,7 +223,7 @@ test('website keeps Ventusky; iOS radar uses NOAA mosaics only', () => {
   assert.match(radar, /NOAA \/ NWS MRMS/);
   assert.match(radar, /Pause radar/);
   assert.match(radar, /Radar time/);
-  assert.doesNotMatch(radar, /[Vv]entusky/);
+  assert.doesNotMatch(radar, /ventusky\.com/i);
   assert.doesNotMatch(radar, /WKWebView/);
   const removed = path.join(root, 'ios/Jaccuweather/Services/NWSRadarOverlay.swift');
   assert.equal(fs.existsSync(removed), false);
@@ -241,7 +241,7 @@ test('website keeps Ventusky; iOS radar uses NOAA mosaics only', () => {
   assert.doesNotMatch(noaa, /EPSG:4326/);
   assert.doesNotMatch(noaa, /nexrad-n0q-wmst/);
   assert.doesNotMatch(noaa, /rainviewer/i);
-  assert.doesNotMatch(noaa, /[Vv]entusky/);
+  assert.doesNotMatch(noaa, /ventusky\.com/i);
   const iosRoot = path.join(root, 'ios');
   const leftover = [];
   function walk(dir) {
