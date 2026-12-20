@@ -137,11 +137,11 @@ struct SkeletonBlock: View {
 /// Same shape as `.jwMetricTile`: circle, then two or three bars.
 struct SkeletonMetricTile: View {
     var lines: Int = 3
-    var minHeight: CGFloat = 58
+    var minHeight: CGFloat = 64
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            SkeletonCircle(size: 28)
+        HStack(alignment: .center, spacing: 10) {
+            SkeletonCircle(size: 36)
             VStack(alignment: .leading, spacing: 5) {
                 SkeletonBar(width: 48, height: 9)
                 SkeletonBar(width: 72, height: 14)
@@ -159,8 +159,8 @@ struct SkeletonMetricTile: View {
 enum SkeletonMetrics {
     /// Real 2x2 tiles carry three text lines, so they run taller than the
     /// two-line pressure and air quality rows.
-    static let gridTileHeight: CGFloat = 70
-    static let rowTileHeight: CGFloat = 58
+    static let gridTileHeight: CGFloat = 74
+    static let rowTileHeight: CGFloat = 64
 }
 
 struct NowHeroSkeleton: View {
@@ -171,8 +171,8 @@ struct NowHeroSkeleton: View {
                 SkeletonBar(width: 220, height: 15)
             }
 
-            HStack(alignment: .center, spacing: 10) {
-                SkeletonCircle(size: 52)
+            HStack(alignment: .center, spacing: 12) {
+                SkeletonCircle(size: 68)
                 SkeletonBar(width: 140, height: 54)
                 VStack(alignment: .leading, spacing: 6) {
                     SkeletonBar(width: 70, height: 12)
@@ -219,7 +219,7 @@ struct MoonCardSkeleton: View {
     var body: some View {
         WeatherCard(title: "Moon") {
             HStack(alignment: .center, spacing: 12) {
-                SkeletonCircle(size: 36)
+                SkeletonCircle(size: 44)
                 VStack(alignment: .leading, spacing: 8) {
                     SkeletonBar(width: 120, height: 14)
                     SkeletonBar(width: 90, height: 11)
@@ -277,7 +277,7 @@ private struct SunArcStroke: View {
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
             }
-            .stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .stroke(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
         }
         .frame(height: 48)
         .accessibilityHidden(true)

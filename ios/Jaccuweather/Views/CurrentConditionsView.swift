@@ -107,9 +107,9 @@ struct CurrentConditionsView: View {
                 }
             }
 
-            HStack(alignment: .center, spacing: 10) {
-                SVGIconView(fileName: model.conditionIcon, folder: "weather", pointSize: 52)
-                    .frame(width: 52, height: 52)
+            HStack(alignment: .center, spacing: 12) {
+                SVGIconView(fileName: model.conditionIcon, folder: "weather", pointSize: 68)
+                    .frame(width: 68, height: 68)
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
                 Text(temp(current?.number("temperature_2m")))
                     .font(JWFont.heroTemp)
@@ -196,8 +196,8 @@ struct CurrentConditionsView: View {
 
     private var precipCard: some View {
         HStack(alignment: .center, spacing: 12) {
-            SVGIconView(fileName: "overcast-day-rain.svg", folder: "weather", pointSize: 28)
-                .frame(width: 28, height: 28)
+            SVGIconView(fileName: "overcast-day-rain.svg", folder: "weather", pointSize: 34)
+                .frame(width: 34, height: 34)
             Text(model.precipTiming)
                 .font(.body.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
@@ -253,10 +253,10 @@ struct CurrentConditionsView: View {
             Button { showMoon = true } label: {
                 HStack(alignment: .center, spacing: 12) {
                     Text(moon.emoji)
-                        .font(.title)
+                        .font(.system(size: 40))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .frame(minWidth: 36, minHeight: 36)
+                        .frame(minWidth: 44, minHeight: 44)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(moon.name)
@@ -314,8 +314,8 @@ struct CurrentConditionsView: View {
                 ForEach(model.alerts.prefix(5)) { alert in
                     Button { selectedAlert = alert } label: {
                         HStack(alignment: .top, spacing: 10) {
-                            SVGIconView(fileName: model.alertIconFiles[alert.properties.event ?? ""] ?? "weather-alarm.svg", folder: "alerts", pointSize: 28)
-                                .frame(width: 28, height: 28)
+                            SVGIconView(fileName: model.alertIconFiles[alert.properties.event ?? ""] ?? "weather-alarm.svg", folder: "alerts", pointSize: 34)
+                                .frame(width: 34, height: 34)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(alert.properties.event ?? "Alert").font(.subheadline.weight(.semibold))
                                 if let severity = alert.properties.severity {
@@ -340,7 +340,7 @@ struct CurrentConditionsView: View {
         .tint(theme.accent)
     }
 
-    private static let metricIconSize: CGFloat = 28
+    private static let metricIconSize: CGFloat = 36
 
     private func metricIcon(_ icon: String) -> some View {
         SVGIconView(fileName: icon + ".svg", folder: "cards", pointSize: Self.metricIconSize)
@@ -350,11 +350,11 @@ struct CurrentConditionsView: View {
 
     private func metricCell(title: String, value: String, detail: String? = nil, icon: String, compassDegrees: Double? = nil) -> some View {
         let detailText = detail?.isEmpty == false ? detail : nil
-        return HStack(alignment: .center, spacing: 8) {
+        return HStack(alignment: .center, spacing: 10) {
             metricIcon(icon)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -365,7 +365,7 @@ struct CurrentConditionsView: View {
                     .minimumScaleFactor(0.7)
                 // Always reserve one detail line so every 2x2 tile shares a height.
                 Text(detailText ?? " ")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -413,11 +413,11 @@ struct CurrentConditionsView: View {
 
     /// Full-width tile on its own row (5th item), same min height as the 2x2 tiles.
     private func pressureRow(value: String, trend: String) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
             metricIcon("barometer")
             VStack(alignment: .leading, spacing: 1) {
                 Text("Pressure")
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
                 Text(value)
@@ -428,7 +428,7 @@ struct CurrentConditionsView: View {
             }
             Spacer(minLength: 8)
             Text(trend)
-                .font(.caption.weight(.medium))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(trend == "Falling" ? theme.gold : theme.accent)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -440,11 +440,11 @@ struct CurrentConditionsView: View {
     /// Full-width tile under Pressure. Matches that row's height, padding, and icon size.
     private func airQualityRow(_ reading: USAQIDisplay) -> some View {
         let tint = JWTone.color(forAQI: reading.colorToken)
-        return HStack(alignment: .center, spacing: 8) {
+        return HStack(alignment: .center, spacing: 10) {
             metricIcon("smoke")
             VStack(alignment: .leading, spacing: 1) {
                 Text("Air Quality")
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
                 Text(reading.category)
@@ -455,7 +455,7 @@ struct CurrentConditionsView: View {
             }
             Spacer(minLength: 8)
             Text("\(reading.value)")
-                .font(.caption.weight(.medium))
+                .font(.caption.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
@@ -518,16 +518,16 @@ struct SunArcView: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("SUNRISE")
-                        .font(.caption2.weight(.medium))
+                        .font(.caption.weight(.medium))
                         .tracking(0.7)
                         .foregroundStyle(theme.faint)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Text(sun.sunriseLabel)
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.75)
                 }
                 .frame(maxWidth: 88, alignment: .leading)
                 GeometryReader { geo in
@@ -541,10 +541,10 @@ struct SunArcView: View {
                             path.addLine(to: ellipsePoint(t: t, width: w, height: h))
                         }
                     }
-                    .stroke(theme.sunStroke, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .stroke(theme.sunStroke, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     Circle()
                         .fill(sample.isDay ? theme.gold : theme.moon)
-                        .frame(width: 12, height: 12)
+                        .frame(width: 13, height: 13)
                         .shadow(color: (sample.isDay ? theme.gold : theme.moon).opacity(0.55), radius: 6)
                         .position(point)
                         .accessibilityLabel(sample.isDay ? "Sun position" : "Moon, sun is down")
@@ -552,16 +552,16 @@ struct SunArcView: View {
                 .frame(height: 48)
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("SUNSET")
-                        .font(.caption2.weight(.medium))
+                        .font(.caption.weight(.medium))
                         .tracking(0.7)
                         .foregroundStyle(theme.faint)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Text(sun.sunsetLabel)
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.75)
                 }
                 .frame(maxWidth: 88, alignment: .trailing)
             }
@@ -612,8 +612,8 @@ struct AlertDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
-                        SVGIconView(fileName: LogicEngine.shared.alertIconFile(alert.properties.event), folder: "alerts", pointSize: 36)
-                            .frame(width: 36, height: 36)
+                        SVGIconView(fileName: LogicEngine.shared.alertIconFile(alert.properties.event), folder: "alerts", pointSize: 44)
+                            .frame(width: 44, height: 44)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(alert.properties.event ?? "Alert")
                                 .font(.title3.weight(.semibold))
