@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct CurrentConditionsView: View {
@@ -208,8 +209,12 @@ struct CurrentConditionsView: View {
     }
 
     private func snowCard(_ snow: WeeklySnowSummary) -> some View {
-        WeatherCard(title: "Weekly Snow Totals") {
-            VStack(alignment: .leading, spacing: 8) {
+        let snowDays = snow.periods.flatMap(\.days)
+        return WeatherCard(title: "Weekly Snow Totals") {
+            VStack(alignment: .leading, spacing: 12) {
+                if !snowDays.isEmpty {
+                    snowChart(snowDays)
+                }
                 ForEach(snow.periods) { period in
                     snowPeriod(period)
                 }
@@ -217,12 +222,78 @@ struct CurrentConditionsView: View {
                     Text(nwsLine)
                         .font(.system(size: 14))
                         .foregroundStyle(theme.faint)
-                        .padding(.top, 4)
+                        .padding(.top, 2)
                         .accessibilityIdentifier("weekly-snow-nws")
                 }
             }
         }
         .accessibilityIdentifier("weekly-snow-card")
+    }
+
+    private func snowChart(_ days: [SnowDay]) -> some View {
+        let maxInches = days.map(\.inches).max() ?? 1
+        let upper = max(maxInches * 1.25, 1.0)
+        return Chart {
+            ForEach(days) { day in
+                BarMark(
+                    x: .value("Day", snowDayLabel(day)),
+                    y: .value("Inches", day.inches)
+                )
+                .foregroundStyle(theme.accent)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 6))
+                .annotation(position: .top, alignment: .center, spacing: 4) {
+                    Text(String(format: "%.1f\"", day.inches))
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.text)
+                }
+            }
+        }
+        .chartLegend(.hidden)
+        .chartYScale(domain: 0...upper)
+        .jwChartYAxisUnit("in", color: theme.muted)
+        .chartXAxis {
+            AxisMarks { value in
+                AxisValueLabel(anchor: .top) {
+                    if let label = value.as(String.self) {
+                        Text(label)
+                            .font(.caption2.weight(.medium))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(theme.muted)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [3, 3]))
+                    .foregroundStyle(theme.grid)
+                AxisValueLabel(horizontalSpacing: 0) {
+                    Text(ForecastDisplay.axisValue(value.as(Double.self)))
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: ForecastLayout.yAxisValueWidth, alignment: .trailing)
+                        .padding(.trailing, ForecastLayout.yAxisTrailingPadding)
+                }
+            }
+        }
+        .frame(height: 168)
+        .padding(12)
+        .background(theme.stat, in: RoundedRectangle(cornerRadius: JWMetrics.radiusSm, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: JWMetrics.radiusSm, style: .continuous)
+                .stroke(theme.statStroke, lineWidth: 1)
+        )
+        .accessibilityIdentifier("weekly-snow-chart")
+    }
+
+    private func snowDayLabel(_ day: SnowDay) -> String {
+        "\(day.shortWeekday)\n\(day.monthDay)"
     }
 
     private func snowPeriod(_ period: SnowPeriod) -> some View {
