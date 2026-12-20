@@ -46,6 +46,11 @@ enum WhatsNewCatalog {
             WhatsNewItem(icon: "overcast-day-rain", folder: "weather", text: "Multi-layer NOAA radar with reflectivity, precip type, and echo tops"),
             WhatsNewItem(icon: "extreme-day-rain", folder: "weather", text: "Live NWS alerts, GOES satellite clouds, and NHC hurricane tracks"),
             WhatsNewItem(icon: "wind", folder: "cards", text: "Animated wind streamlines, full-screen controls, and storm distance")
+        ],
+        "0.6.4": [
+            WhatsNewItem(icon: "clear-day", folder: "weather", text: "Larger icons, unified metric styling, and higher contrast on Now"),
+            WhatsNewItem(icon: "overcast-day-snow", folder: "weather", text: "Weekly Snow Totals bar chart on Now"),
+            WhatsNewItem(icon: "thermometer", folder: "cards", text: "Flush-left 48-hour strip and aligned forecast chart axes")
         ]
     ]
 
@@ -80,7 +85,7 @@ struct WhatsNewStore {
 
     /// Version string the app reports at runtime.
     static var bundleVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.3"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.4"
     }
 
     var lastSeenVersion: String? {
