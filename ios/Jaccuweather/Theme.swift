@@ -35,23 +35,23 @@ struct JWPalette: Equatable {
         backgroundBottom: Color(red: 10 / 255, green: 22 / 255, blue: 40 / 255),
         card: Color.white.opacity(0.12),
         glassStrong: Color.white.opacity(0.18),
-        cardStroke: Color.white.opacity(0.22),
-        stat: Color.white.opacity(0.06),
-        statStroke: Color.white.opacity(0.08),
+        cardStroke: Color.white.opacity(0.24),
+        stat: Color.white.opacity(0.075),
+        statStroke: Color.white.opacity(0.12),
         chip: Color.white.opacity(0.05),
         chipStroke: Color.white.opacity(0.08),
         accent: Color(red: 125 / 255, green: 211 / 255, blue: 252 / 255),
-        muted: Color.white.opacity(0.72),
-        faint: Color.white.opacity(0.48),
+        muted: Color.white.opacity(0.82),
+        faint: Color.white.opacity(0.68),
         gold: Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255),
         text: .white,
         tile: Color.white.opacity(0.08),
         grid: Color.white.opacity(0.08),
-        divider: Color.white.opacity(0.10),
+        divider: Color.white.opacity(0.13),
         cloudLow: Color(red: 100 / 255, green: 116 / 255, blue: 139 / 255).opacity(0.9),
         cloudMid: Color(red: 148 / 255, green: 163 / 255, blue: 184 / 255).opacity(0.9),
         cloudHigh: Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255).opacity(0.9),
-        sunStroke: Color.white.opacity(0.18),
+        sunStroke: Color.white.opacity(0.28),
         moon: Color(red: 226 / 255, green: 232 / 255, blue: 240 / 255)
     )
 
@@ -593,18 +593,18 @@ private struct GlassBackground: ViewModifier {
 extension View {
     /// Small bordered tile for metrics inside a hero/panel card. Navy content
     /// glass (faint fill + thin light border); never system Liquid Glass.
-    func jwMetricTile(minHeight: CGFloat = 58) -> some View {
+    func jwMetricTile(minHeight: CGFloat = 64) -> some View {
         self
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, minHeight: minHeight, maxHeight: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: JWMetrics.radiusSm, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
+                    .fill(JWPalette.dark.stat)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: JWMetrics.radiusSm, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    .strokeBorder(JWPalette.dark.statStroke, lineWidth: 1)
             )
     }
 
