@@ -208,9 +208,10 @@ struct RadarView: View {
         .onChange(of: isActive) { _, active in
             if active {
                 Task {
-                    await refreshNOAA(resetToLatest: false)
-                    await refreshAlertsIfNeeded(force: false)
-                    await refreshTropicalIfNeeded(force: false)
+                    async let noaaTask: Void = refreshNOAA(resetToLatest: false)
+                    async let alertsTask: Void = refreshAlertsIfNeeded(force: false)
+                    async let tropicalTask: Void = refreshTropicalIfNeeded(force: false)
+                    _ = await (noaaTask, alertsTask, tropicalTask)
                 }
             } else {
                 setPlaying(false)
@@ -1282,16 +1283,18 @@ struct RadarView: View {
     ]
 
     private func refreshLoop() async {
-        await refreshNOAA(resetToLatest: false)
-        await refreshAlertsIfNeeded(force: true)
-        await refreshTropicalIfNeeded(force: true)
+        async let noaaTask: Void = refreshNOAA(resetToLatest: false)
+        async let alertsTask: Void = refreshAlertsIfNeeded(force: true)
+        async let tropicalTask: Void = refreshTropicalIfNeeded(force: true)
+        _ = await (noaaTask, alertsTask, tropicalTask)
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
             if Task.isCancelled { return }
             if isActive {
-                await refreshNOAA(resetToLatest: false)
-                await refreshAlertsIfNeeded(force: false)
-                await refreshTropicalIfNeeded(force: false)
+                async let noaaTask: Void = refreshNOAA(resetToLatest: false)
+                async let alertsTask: Void = refreshAlertsIfNeeded(force: false)
+                async let tropicalTask: Void = refreshTropicalIfNeeded(force: false)
+                _ = await (noaaTask, alertsTask, tropicalTask)
             }
         }
     }
