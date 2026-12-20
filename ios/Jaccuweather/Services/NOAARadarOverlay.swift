@@ -479,7 +479,7 @@ final class SatelliteTileLayer {
     private var appliedKey: String?
     private var activeState: ActiveState?
     private var lastRange: TileRange?
-    private var opacity: Double = 0.90
+    private var opacity: Double = 0.50
     private var generation = 0
     private var debounce: DispatchWorkItem?
     private var inFlightTasks: [URLSessionDataTask] = []
@@ -2360,7 +2360,7 @@ final class WeatherForecastGridController {
     private var active = false
     private var layer: WeatherMapLayer = .none
     private var hourIndex = 0
-    private var opacity: Double = 0.72
+    private var opacity: Double = 0.50
     private var renderGeneration = 0
 
     init() {

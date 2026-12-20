@@ -139,9 +139,10 @@ test('CloudTileProcessor, 3D realistic map, Retina feathered radar, and guardrai
   assert.match(overlaySrc, /applyingGaussianBlur\(sigma:\s*radarFeatherSigma\)/);
   assert.match(overlaySrc, /clampedToExtent\(\)/);
 
-  // Default satelliteOpacity lifted to 0.90
+  // Default satelliteOpacity and weatherMapOpacity set to 0.50
   assert.match(overlaySrc, /private var opacity:\s*Double\s*=\s*0\.90/);
-  assert.match(viewSrc, /@State private var satelliteOpacity:\s*Double\s*=\s*0\.90/);
+  assert.match(viewSrc, /@State private var satelliteOpacity:\s*Double\s*=\s*0\.50/);
+  assert.match(viewSrc, /@State private var weatherMapOpacity:\s*Double\s*=\s*0\.50/);
 
   // 3D realistic basemap + pitch/rotate + 3D toggle pill (text only, no SF Symbols)
   assert.match(viewSrc, /MKHybridMapConfiguration\(\)[\s\S]*elevationStyle\s*=\s*\.realistic/);

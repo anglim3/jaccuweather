@@ -24,7 +24,7 @@ struct RadarView: View {
     @State private var is3DPitchEnabled = NOAARadarCatalog.isDemoCloudsLaunch
 
     @State private var weatherMapLayer: WeatherMapLayer = NOAARadarCatalog.isDemoVentuskyLaunch ? .temperature : .none
-    @State private var weatherMapOpacity: Double = 0.72
+    @State private var weatherMapOpacity: Double = 0.50
     @State private var isobarsEnabled = NOAARadarCatalog.isDemoVentuskyLaunch
     @State private var weatherGrid: WeatherForecastGrid?
     @State private var forecastBaseHourIndex = 0
@@ -33,7 +33,7 @@ struct RadarView: View {
     @State private var forecastPlayTask: Task<Void, Never>?
 
     @State private var satelliteLayer: SatelliteCloudLayer = NOAARadarCatalog.isDemoCloudsLaunch ? .geoColor : .off
-    @State private var satelliteOpacity: Double = 0.90
+    @State private var satelliteOpacity: Double = 0.50
     @State private var goesFrames: [GIBSSatelliteCatalog.Frame] = []
     @State private var lastGOESFetch: Date?
     @State private var lastGOESSectorEast: Bool?
@@ -3031,8 +3031,8 @@ struct RadarMapView: UIViewRepresentable {
         var lastTropicalKey = -2
         var didFrameDemo = false
         var radarOpacity: Double = 0.85
-        var weatherMapOpacity: Double = 0.72
-        var satelliteOpacity: Double = 0.90
+        var weatherMapOpacity: Double = 0.50
+        var satelliteOpacity: Double = 0.50
 
         private var alertOverlays: [MKPolygon] = []
         private var alertCategories: [ObjectIdentifier: RadarAlertCategory] = [:]
