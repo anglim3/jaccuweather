@@ -381,6 +381,10 @@ enum NOAARadarCatalog {
         ProcessInfo.processInfo.arguments.contains("-demoTropical")
     }
 
+    static var isDemoWindLaunch: Bool {
+        ProcessInfo.processInfo.arguments.contains("-demoWind")
+    }
+
     static func load(mosaic: NOAAMosaic, userAgent: String) async throws -> [Frame] {
         try await load(mosaic: mosaic, product: .baseReflectivity, userAgent: userAgent)
     }
@@ -1818,5 +1822,265 @@ enum RadarGeoMath {
             return "\(formattedValue) \(unit) \(bearing)"
         }
         return "\(formattedValue) \(unit) \(bearing) of \(cleanPlace)"
+    }
+}
+
+struct WindVector: Equatable, Sendable {
+    let u: Double
+    let v: Double
+    let speedMph: Double
+
+    init(u: Double, v: Double, speedMph: Double) {
+        self.u = u
+        self.v = v
+        self.speedMph = speedMph
+    }
+
+    init(speedMph: Double, directionDeg: Double) {
+        let clampedSpeed = max(0, speedMph.isFinite ? speedMph : 0)
+        let deg = directionDeg.isFinite ? directionDeg : 0
+        let rad = deg * .pi / 180.0
+        self.u = -clampedSpeed * sin(rad)
+        self.v = -clampedSpeed * cos(rad)
+        self.speedMph = clampedSpeed
+    }
+}
+
+struct WindGridField: Equatable, Sendable {
+    static let defaultRows = 7
+    static let defaultCols = 7
+    static let minAllowedLatitude = -85.0
+    static let maxAllowedLatitude = 85.0
+    static let maxLongitudeSpan = 359.0
+    static let minGridSpan = 0.02
+
+    let rows: Int
+    let cols: Int
+    let minLat: Double
+    let maxLat: Double
+    let minLon: Double
+    let maxLon: Double
+    let vectors: [WindVector]
+
+    private struct OpenMeteoGridPoint: Decodable {
+        struct Current: Decodable {
+            let wind_speed_10m: Double?
+            let wind_direction_10m: Double?
+        }
+
+        let current: Current?
+    }
+
+    static func viewportGridBounds(
+        centerLat: Double,
+        centerLon: Double,
+        latDelta: Double,
+        lonDelta: Double,
+        paddingFraction: Double = 0.10
+    ) -> RadarBounds {
+        let safeLat = min(maxAllowedLatitude, max(minAllowedLatitude, centerLat.isFinite ? centerLat : 0))
+        let safeLon = NOAAMosaic.normalizeLongitude(centerLon.isFinite ? centerLon : 0)
+        let safeLatDelta = max(minGridSpan, min(170.0, latDelta.isFinite ? abs(latDelta) : 1.0))
+        let safeLonDelta = max(minGridSpan, min(maxLongitudeSpan, lonDelta.isFinite ? abs(lonDelta) : 1.0))
+        let padFactor = 1.0 + max(0, paddingFraction) * 2.0
+        let paddedLatSpan = min(170.0, safeLatDelta * padFactor)
+        let paddedLonSpan = min(maxLongitudeSpan, safeLonDelta * padFactor)
+        return clampBounds(
+            minLat: safeLat - paddedLatSpan * 0.5,
+            maxLat: safeLat + paddedLatSpan * 0.5,
+            minLon: safeLon - paddedLonSpan * 0.5,
+            maxLon: safeLon + paddedLonSpan * 0.5
+        )
+    }
+
+    static func clampBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double
+    ) -> RadarBounds {
+        let rawLowLat = minLat.isFinite ? minLat : minAllowedLatitude
+        let rawHighLat = maxLat.isFinite ? maxLat : maxAllowedLatitude
+        var lowLat = min(maxAllowedLatitude, max(minAllowedLatitude, min(rawLowLat, rawHighLat)))
+        var highLat = min(maxAllowedLatitude, max(minAllowedLatitude, max(rawLowLat, rawHighLat)))
+        if highLat - lowLat < minGridSpan {
+            let mid = min(maxAllowedLatitude - minGridSpan * 0.5, max(minAllowedLatitude + minGridSpan * 0.5, (lowLat + highLat) * 0.5))
+            lowLat = mid - minGridSpan * 0.5
+            highLat = mid + minGridSpan * 0.5
+        }
+
+        let rawLowLon = minLon.isFinite ? minLon : -179.5
+        let rawHighLon = maxLon.isFinite ? maxLon : 179.5
+        var lowLon = min(rawLowLon, rawHighLon)
+        var highLon = max(rawLowLon, rawHighLon)
+        let lonSpan = highLon - lowLon
+        if lonSpan >= maxLongitudeSpan {
+            lowLon = -179.5
+            highLon = 179.5
+        } else {
+            while lowLon < -180.0 && highLon <= 180.0 {
+                lowLon += 360.0
+                highLon += 360.0
+            }
+            while highLon > 540.0 {
+                lowLon -= 360.0
+                highLon -= 360.0
+            }
+            if highLon - lowLon < minGridSpan {
+                let mid = NOAAMosaic.normalizeLongitude((lowLon + highLon) * 0.5)
+                lowLon = mid - minGridSpan * 0.5
+                highLon = mid + minGridSpan * 0.5
+            }
+        }
+        return RadarBounds(minLat: lowLat, maxLat: highLat, minLon: lowLon, maxLon: highLon)
+    }
+
+    static func gridCoordinates(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        rows: Int = defaultRows,
+        cols: Int = defaultCols
+    ) -> (bounds: RadarBounds, latitudes: [Double], longitudes: [Double]) {
+        let safeRows = max(2, min(15, rows))
+        let safeCols = max(2, min(15, cols))
+        let clamped = clampBounds(minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon)
+        var lats: [Double] = []
+        var lons: [Double] = []
+        lats.reserveCapacity(safeRows * safeCols)
+        lons.reserveCapacity(safeRows * safeCols)
+
+        let latStep = (clamped.maxLat - clamped.minLat) / Double(safeRows - 1)
+        let lonStep = (clamped.maxLon - clamped.minLon) / Double(safeCols - 1)
+
+        for r in 0..<safeRows {
+            let lat = min(maxAllowedLatitude, max(minAllowedLatitude, clamped.minLat + Double(r) * latStep))
+            for c in 0..<safeCols {
+                let rawLon = clamped.minLon + Double(c) * lonStep
+                let lon = NOAAMosaic.normalizeLongitude(rawLon)
+                lats.append(lat)
+                lons.append(lon)
+            }
+        }
+        return (clamped, lats, lons)
+    }
+
+    static func buildGridURL(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        rows: Int = defaultRows,
+        cols: Int = defaultCols
+    ) -> URL? {
+        let grid = gridCoordinates(
+            minLat: minLat,
+            maxLat: maxLat,
+            minLon: minLon,
+            maxLon: maxLon,
+            rows: rows,
+            cols: cols
+        )
+        let posix = Locale(identifier: "en_US_POSIX")
+        let latCSV = grid.latitudes.map { String(format: "%.4f", locale: posix, $0) }.joined(separator: ",")
+        let lonCSV = grid.longitudes.map { String(format: "%.4f", locale: posix, $0) }.joined(separator: ",")
+        var components = URLComponents(string: "https://api.open-meteo.com/v1/forecast")
+        components?.queryItems = [
+            URLQueryItem(name: "latitude", value: latCSV),
+            URLQueryItem(name: "longitude", value: lonCSV),
+            URLQueryItem(name: "current", value: "wind_speed_10m,wind_direction_10m"),
+            URLQueryItem(name: "wind_speed_unit", value: "mph")
+        ]
+        return components?.url
+    }
+
+    static func parseOpenMeteoGrid(
+        data: Data,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        rows: Int = defaultRows,
+        cols: Int = defaultCols
+    ) throws -> WindGridField {
+        let safeRows = max(2, min(15, rows))
+        let safeCols = max(2, min(15, cols))
+        let clamped = clampBounds(minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon)
+        let decoder = JSONDecoder()
+        let items: [OpenMeteoGridPoint]
+        if let list = try? decoder.decode([OpenMeteoGridPoint].self, from: data) {
+            items = list
+        } else if let single = try? decoder.decode(OpenMeteoGridPoint.self, from: data) {
+            items = [single]
+        } else {
+            throw URLError(.cannotParseResponse)
+        }
+
+        let expectedCount = safeRows * safeCols
+        guard items.count == expectedCount else {
+            throw URLError(.cannotParseResponse)
+        }
+
+        let vectors = items.map { item -> WindVector in
+            let speed = item.current?.wind_speed_10m ?? 0
+            let direction = item.current?.wind_direction_10m ?? 0
+            return WindVector(speedMph: speed, directionDeg: direction)
+        }
+        return WindGridField(
+            rows: safeRows,
+            cols: safeCols,
+            minLat: clamped.minLat,
+            maxLat: clamped.maxLat,
+            minLon: clamped.minLon,
+            maxLon: clamped.maxLon,
+            vectors: vectors
+        )
+    }
+
+    func sample(lat: Double, lon: Double) -> WindVector? {
+        guard rows >= 2, cols >= 2, vectors.count == rows * cols else { return nil }
+        guard lat.isFinite, lon.isFinite, lat >= minLat, lat <= maxLat else { return nil }
+
+        let adjustedLon: Double
+        if lon >= minLon && lon <= maxLon {
+            adjustedLon = lon
+        } else if lon + 360.0 >= minLon && lon + 360.0 <= maxLon {
+            adjustedLon = lon + 360.0
+        } else if lon - 360.0 >= minLon && lon - 360.0 <= maxLon {
+            adjustedLon = lon - 360.0
+        } else {
+            return nil
+        }
+
+        let latSpan = maxLat - minLat
+        let lonSpan = maxLon - minLon
+        guard latSpan > 0, lonSpan > 0 else { return nil }
+
+        let fy = min(Double(rows - 1), max(0, ((lat - minLat) / latSpan) * Double(rows - 1)))
+        let fx = min(Double(cols - 1), max(0, ((adjustedLon - minLon) / lonSpan) * Double(cols - 1)))
+
+        let r0 = min(rows - 2, max(0, Int(floor(fy))))
+        let c0 = min(cols - 2, max(0, Int(floor(fx))))
+        let r1 = r0 + 1
+        let c1 = c0 + 1
+
+        let ty = fy - Double(r0)
+        let tx = fx - Double(c0)
+
+        let v00 = vectors[r0 * cols + c0]
+        let v01 = vectors[r0 * cols + c1]
+        let v10 = vectors[r1 * cols + c0]
+        let v11 = vectors[r1 * cols + c1]
+
+        let u0 = v00.u + (v01.u - v00.u) * tx
+        let u1 = v10.u + (v11.u - v10.u) * tx
+        let u = u0 + (u1 - u0) * ty
+
+        let y0 = v00.v + (v01.v - v00.v) * tx
+        let y1 = v10.v + (v11.v - v10.v) * tx
+        let v = y0 + (y1 - y0) * ty
+
+        return WindVector(u: u, v: v, speedMph: hypot(u, v))
     }
 }

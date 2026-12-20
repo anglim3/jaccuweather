@@ -24,6 +24,9 @@ struct RadarView: View {
     @State private var satelliteLayer: SatelliteCloudLayer = .off
     @State private var satelliteOpacity: Double = 0.60
 
+    @State private var windEnabled = NOAARadarCatalog.isDemoWindLaunch
+    @State private var windOpacity: Double = 0.85
+
     @State private var tropicalEnabled = true
     @State private var tropicalBundle: TropicalWeatherBundle = .empty
     @State private var tropicalRevision = 0
@@ -94,7 +97,7 @@ struct RadarView: View {
     }
 
     private var hasExtraActiveLayer: Bool {
-        satelliteLayer != .off || (tropicalEnabled && !tropicalBundle.isEmpty)
+        satelliteLayer != .off || (tropicalEnabled && !tropicalBundle.isEmpty) || windEnabled
     }
 
     private var demoBounds: RadarBounds? {
@@ -112,6 +115,9 @@ struct RadarView: View {
         }
         if tropicalEnabled && !tropicalBundle.isEmpty {
             parts.append(mosaic == nil ? "NOAA / NHC" : "NHC")
+        }
+        if windEnabled {
+            parts.append("Open-Meteo")
         }
         if parts.isEmpty {
             return "NOAA / NWS MRMS"
@@ -132,6 +138,9 @@ struct RadarView: View {
                 radarOpacity: radarOpacity,
                 satelliteLayer: isActive ? satelliteLayer : .off,
                 satelliteOpacity: satelliteOpacity,
+                windEnabled: windEnabled,
+                windOpacity: windOpacity,
+                isActive: isActive,
                 tropicalBundle: tropicalEnabled ? tropicalBundle : .empty,
                 tropicalRevision: tropicalRevision,
                 demoTargetBounds: demoBounds,
@@ -299,6 +308,12 @@ struct RadarView: View {
                         .foregroundStyle(theme.accent)
                         .lineLimit(1)
                 }
+                if windEnabled {
+                    Text("· Wind")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                        .lineLimit(1)
+                }
             }
 
             if mosaic == nil {
@@ -395,7 +410,7 @@ struct RadarView: View {
                                 .stroke(theme.cardStroke, lineWidth: 1)
                         )
 
-                    if satelliteLayer != .off {
+                    if satelliteLayer != .off || windEnabled {
                         Circle()
                             .fill(theme.accent)
                             .frame(width: 8, height: 8)
@@ -405,7 +420,7 @@ struct RadarView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(satelliteLayer == .off ? "Radar layers" : "Radar layers, \(satelliteLayer.shortLabel) active")
+            .accessibilityLabel(layersButtonAccessibilityLabel)
 
             floatingIconButton(
                 icon: .recenter,
@@ -474,7 +489,7 @@ struct RadarView: View {
         VStack(alignment: .leading, spacing: 10) {
             if mosaic == nil {
                 Text(hasExtraActiveLayer
-                    ? "NOAA radar covers the mainland US, Alaska, Hawaii, the Caribbean, and Guam. Active satellite and tropical layers remain visible."
+                    ? "NOAA radar covers the mainland US, Alaska, Hawaii, the Caribbean, and Guam. Active satellite, tropical, and wind layers remain visible."
                     : "NOAA radar covers the mainland United States, Alaska, Hawaii, the Caribbean, and Guam. This place is outside that coverage, so there is no radar image to play.")
                     .font(.caption)
                     .foregroundStyle(theme.muted)
@@ -798,6 +813,62 @@ struct RadarView: View {
                                         .foregroundStyle(theme.text)
                                 }
                                 Slider(value: $satelliteOpacity, in: 0.20...1.0, step: 0.05)
+                                    .tint(theme.accent)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(theme.statStroke, lineWidth: 1)
+                            )
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            SectionEyebrow(title: "Wind Streamlines")
+                            Spacer()
+                            if windEnabled {
+                                Text("Active")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.accent)
+                            }
+                        }
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Animated Wind Flow")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(theme.text)
+                                Text("10m surface wind · mph")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.muted)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $windEnabled)
+                                .labelsHidden()
+                                .tint(theme.accent)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(theme.statStroke, lineWidth: 1)
+                        )
+
+                        if windEnabled {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("Wind Opacity")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(theme.muted)
+                                    Spacer()
+                                    Text("\(Int((windOpacity * 100).rounded()))%")
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(theme.text)
+                                }
+                                Slider(value: $windOpacity, in: 0.25...1.0, step: 0.05)
                                     .tint(theme.accent)
                             }
                             .padding(.horizontal, 12)
@@ -1177,6 +1248,14 @@ struct RadarView: View {
         .presentationDetents([.medium])
         .presentationBackground(theme.background)
         .preferredColorScheme(.dark)
+    }
+
+    private var layersButtonAccessibilityLabel: String {
+        var active: [String] = []
+        if satelliteLayer != .off { active.append(satelliteLayer.shortLabel) }
+        if windEnabled { active.append("Wind") }
+        if active.isEmpty { return "Radar layers" }
+        return "Radar layers, \(active.joined(separator: " and ")) active"
     }
 
     private var alertsSummaryLine: String {
@@ -1946,6 +2025,9 @@ struct RadarMapView: UIViewRepresentable {
     let radarOpacity: Double
     let satelliteLayer: SatelliteCloudLayer
     let satelliteOpacity: Double
+    let windEnabled: Bool
+    let windOpacity: Double
+    let isActive: Bool
     let tropicalBundle: TropicalWeatherBundle
     let tropicalRevision: Int
     let demoTargetBounds: RadarBounds?
@@ -1988,6 +2070,16 @@ struct RadarMapView: UIViewRepresentable {
         longPress.minimumPressDuration = 0.45
         longPress.delegate = context.coordinator
         map.addGestureRecognizer(longPress)
+
+        let windView = context.coordinator.windOverlayView
+        windView.translatesAutoresizingMaskIntoConstraints = false
+        map.addSubview(windView)
+        NSLayoutConstraint.activate([
+            windView.topAnchor.constraint(equalTo: map.topAnchor),
+            windView.bottomAnchor.constraint(equalTo: map.bottomAnchor),
+            windView.leadingAnchor.constraint(equalTo: map.leadingAnchor),
+            windView.trailingAnchor.constraint(equalTo: map.trailingAnchor)
+        ])
 
         return map
     }
@@ -2097,6 +2189,14 @@ struct RadarMapView: UIViewRepresentable {
             on: map
         )
 
+        coordinator.windController.sync(
+            enabled: windEnabled,
+            active: isActive,
+            opacity: windOpacity,
+            map: map,
+            overlayView: coordinator.windOverlayView
+        )
+
         let alertsKey = alerts.isEmpty ? -1 : alertsRevision
         if coordinator.lastAlertsKey != alertsKey {
             coordinator.syncAlertOverlays(alerts, on: map)
@@ -2165,6 +2265,8 @@ struct RadarMapView: UIViewRepresentable {
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         let noaa = NOAARadarLayer()
         let satellite = SatelliteTileLayer()
+        let windOverlayView = WindStreamlineOverlayView()
+        let windController = WindStreamlineController()
         var onTilesSettled: ((String) -> Void)?
         var onRegionChange: ((RadarBounds) -> Void)?
         var onTapCoordinate: ((GeoCoordinate) -> Void)?
@@ -2316,8 +2418,13 @@ struct RadarMapView: UIViewRepresentable {
             onRegionChange?(bounds)
         }
 
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            windController.regionWillChange(overlayView: windOverlayView)
+        }
+
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             noaa.regionDidChange()
+            windController.regionDidChange(map: mapView, overlayView: windOverlayView)
             notifyRegion(mapView)
         }
 
