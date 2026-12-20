@@ -6,6 +6,8 @@ struct RadarView: View {
     @Environment(WeatherViewModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
     var isActive = true
+
+    @State private var allNoaaFrames: [NOAARadarCatalog.Frame] = []
     @State private var noaaFrames: [NOAARadarCatalog.Frame] = []
     @State private var noaaIndex = 0
     @State private var playing = false
@@ -13,96 +15,130 @@ struct RadarView: View {
     @State private var noaaError: String?
     @State private var playTask: Task<Void, Never>?
 
+    @State private var selectedProduct: NOAARadarProduct = .baseReflectivity
+    @State private var loopWindow: RadarLoopWindow = .twoHours
+    @State private var playbackSpeed: RadarPlaybackSpeed = .normal
+    @State private var mapStyle: RadarMapStyle = .dark
+    @State private var radarOpacity: Double = 0.85
+    @State private var alertsEnabled = true
+
+    @State private var activeAlerts: [NWSRadarAlert] = []
+    @State private var alertsRevision = 0
+    @State private var lastAlertsFetch: Date?
+    @State private var visibleBounds: RadarBounds?
+
+    @State private var showLayersSheet = false
+    @State private var showAlertsSheet = false
+    @State private var selectedAlert: NWSRadarAlert?
+    @State private var recenterToken = 0
+    @State private var distancePin: RadarDistancePin?
+
+    private var coordinateKey: String {
+        "\(model.coordinate.latitude),\(model.coordinate.longitude)"
+    }
+
     private var theme: JWPalette { JWPalette.forScheme(colorScheme) }
 
     private var mosaic: NOAAMosaic? {
         NOAAMosaic.containing(latitude: model.coordinate.latitude, longitude: model.coordinate.longitude)
     }
 
+    private var effectiveProduct: NOAARadarProduct {
+        guard let mosaic, selectedProduct.isAvailable(for: mosaic) else {
+            return .baseReflectivity
+        }
+        return selectedProduct
+    }
+
     private var settleToken: String {
         guard let mosaic, noaaFrames.indices.contains(noaaIndex) else { return "" }
-        return "noaa|\(mosaic.id)|\(noaaFrames[noaaIndex].stamp)"
+        return "noaa|\(mosaic.id)|\(effectiveProduct.rawValue)|\(noaaFrames[noaaIndex].stamp)"
     }
 
     private var mapLayer: RadarMapView.Layer {
-        guard let mosaic, noaaFrames.indices.contains(noaaIndex) else { return .empty }
+        guard isActive, let mosaic, noaaFrames.indices.contains(noaaIndex) else { return .empty }
         let frame = noaaFrames[noaaIndex]
         return .noaa(
             mosaicID: mosaic.id,
+            product: effectiveProduct,
             stamp: frame.stamp,
-            token: "noaa|\(mosaic.id)|\(frame.stamp)"
+            allStamps: noaaFrames.map(\.stamp),
+            token: settleToken
         )
     }
 
+    private var visibleAlerts: [NWSRadarAlert] {
+        guard alertsEnabled else { return [] }
+        guard let visibleBounds else { return [] }
+        return NWSRadarAlertsParser.visibleAlerts(in: activeAlerts, region: visibleBounds)
+    }
+
+    private var radarLoading: Bool {
+        noaaFrames.isEmpty && noaaError == nil
+    }
+
+    private var useMetricDistance: Bool {
+        Locale.current.measurementSystem == .metric
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
+        ZStack {
             RadarMapView(
                 coordinate: model.coordinate,
                 title: model.locationName,
                 layer: mapLayer,
+                mapStyle: mapStyle,
+                radarOpacity: radarOpacity,
+                alerts: alertsEnabled ? activeAlerts : [],
+                alertsRevision: alertsRevision,
+                recenterToken: recenterToken,
+                distancePin: distancePin,
                 onTilesSettled: { token in
                     if token == settleToken { tilesSettled = true }
+                },
+                onRegionChange: { bounds in
+                    visibleBounds = bounds
+                },
+                onTapCoordinate: { tapped in
+                    guard alertsEnabled else { return }
+                    if let hit = NWSRadarAlertsParser.hitTest(alerts: activeAlerts, at: tapped) {
+                        selectedAlert = hit
+                    }
+                },
+                onLongPressCoordinate: { tapped in
+                    let origin = GeoCoordinate(
+                        latitude: model.coordinate.latitude,
+                        longitude: model.coordinate.longitude
+                    )
+                    let text = RadarGeoMath.distanceCallout(
+                        from: origin,
+                        to: tapped,
+                        placeName: model.locationName,
+                        useMetric: useMetricDistance
+                    )
+                    distancePin = RadarDistancePin(coordinate: tapped, calloutText: text)
+                },
+                onDismissDistancePin: {
+                    distancePin = nil
                 }
             )
-            .clipShape(RoundedRectangle(cornerRadius: JWMetrics.radius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: JWMetrics.radius, style: .continuous)
-                    .stroke(theme.cardStroke, lineWidth: 1)
-                    .allowsHitTesting(false)
+            .ignoresSafeArea()
+
+            if mosaic == nil {
+                unavailableBanner
             }
-            .overlay {
-                if mosaic == nil {
-                    unavailableBanner
-                } else if radarLoading {
-                    RadarMapSkeleton()
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                Text(model.locationName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.text)
-                    .lineLimit(1)
+
+            VStack(spacing: 0) {
+                topControlsRow
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(theme.cardStroke, lineWidth: 1))
-                    .padding(12)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
+                    .padding(.top, 8)
 
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Weather Radar")
-                    .font(JWFont.section)
-                    .tracking(-0.32)
+                Spacer(minLength: 8)
 
-                if mosaic == nil {
-                    unavailableCopy
-                } else {
-                    playbackControls
-                    if radarLoading {
-                        SkeletonBar(width: 120, height: 14)
-                            .frame(minHeight: 20)
-                    } else {
-                        Text(timeLabel)
-                            .font(.subheadline.weight(.medium).monospacedDigit())
-                            .foregroundStyle(theme.text)
-                    }
-                    intensityLegend
-                    Link(destination: APIEndpoints.noaaRadarCredit) {
-                        Text("NOAA / NWS MRMS")
-                            .font(.caption.weight(.semibold))
-                            .underline()
-                    }
-                    .accessibilityLabel("NOAA / NWS MRMS")
-                    .accessibilityIdentifier("noaa-radar-credit")
-                }
+                bottomDock
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
             }
-            .padding(JWMetrics.panelPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .jwGlass(.panel)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
         }
         .tint(theme.accent)
         .background { HorizonBackground() }
@@ -110,10 +146,22 @@ struct RadarView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .sheet(isPresented: $showLayersSheet) {
+            layersSheet
+        }
+        .sheet(isPresented: $showAlertsSheet) {
+            alertsListSheet
+        }
+        .sheet(item: $selectedAlert) { alert in
+            alertDetailSheet(alert)
+        }
         .task { await refreshLoop() }
         .onChange(of: isActive) { _, active in
             if active {
-                Task { await refreshNOAA(resetToLatest: false) }
+                Task {
+                    await refreshNOAA(resetToLatest: false)
+                    await refreshAlertsIfNeeded(force: false)
+                }
             } else {
                 setPlaying(false)
             }
@@ -122,52 +170,211 @@ struct RadarView: View {
             guard old != new else { return }
             setPlaying(false)
             tilesSettled = false
+            distancePin = nil
+            if let newMosaic = mosaic, !selectedProduct.isAvailable(for: newMosaic) {
+                selectedProduct = .baseReflectivity
+            }
             if new == nil {
+                allNoaaFrames = []
                 noaaFrames = []
                 noaaError = nil
                 return
             }
             Task { await refreshNOAA(resetToLatest: true) }
         }
+        .onChange(of: selectedProduct) { old, new in
+            guard old != new else { return }
+            setPlaying(false)
+            tilesSettled = false
+            allNoaaFrames = []
+            noaaFrames = []
+            noaaError = nil
+            Task { await refreshNOAA(resetToLatest: true) }
+        }
+        .onChange(of: loopWindow) { _, _ in
+            applyLoopWindow(resetToLatest: false)
+        }
+        .onChange(of: coordinateKey) { _, _ in
+            distancePin = nil
+        }
         .onDisappear { setPlaying(false) }
     }
 
-    private var unavailableBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Radar unavailable")
-                .font(.headline)
-            Text("This place is outside NOAA radar coverage.")
-                .font(.subheadline)
-                .foregroundStyle(theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
+    private var topControlsRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            statusPill
+            Spacer(minLength: 8)
+            floatingActionStack
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var statusPill: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(model.locationName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.text)
+                    .lineLimit(1)
+                if mosaic != nil {
+                    Text("· \(effectiveProduct.shortLabel)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                }
+            }
+
+            if mosaic == nil {
+                Text("Outside NOAA coverage")
+                    .font(.caption2)
+                    .foregroundStyle(theme.muted)
+            } else if radarLoading {
+                Text("Loading radar…")
+                    .font(.caption2)
+                    .foregroundStyle(theme.muted)
+            } else if let status = frameStatus {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(status.isLive ? JWTone.green : theme.accent)
+                        .frame(width: 7, height: 7)
+                    Text(status.text)
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(status.isLive ? theme.text : theme.muted)
+                }
+            } else if let noaaError {
+                Text(noaaError)
+                    .font(.caption2)
+                    .foregroundStyle(theme.muted)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(floatingGlassBackground(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(theme.cardStroke, lineWidth: 1)
+                .allowsHitTesting(false)
         )
-        .padding(28)
-        .accessibilityIdentifier("radar-unavailable")
     }
 
-    private var unavailableCopy: some View {
-        Text("NOAA radar covers the mainland United States, Alaska, Hawaii, the Caribbean, and Guam. This place is outside that coverage, so there is no radar image to play.")
-            .font(.subheadline)
-            .foregroundStyle(theme.muted)
-            .fixedSize(horizontal: false, vertical: true)
+    private var floatingActionStack: some View {
+        VStack(spacing: 8) {
+            floatingIconButton(
+                icon: .layers,
+                label: "Radar layers",
+                action: { showLayersSheet = true }
+            )
+
+            floatingIconButton(
+                icon: .recenter,
+                label: "Recenter map",
+                action: {
+                    distancePin = nil
+                    recenterToken += 1
+                }
+            )
+
+            if alertsEnabled && !visibleAlerts.isEmpty {
+                Button {
+                    if visibleAlerts.count == 1, let only = visibleAlerts.first {
+                        selectedAlert = only
+                    } else {
+                        showAlertsSheet = true
+                    }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        RadarVectorIcon(kind: .alerts, size: 17)
+                            .foregroundStyle(theme.text)
+                            .frame(width: 40, height: 40)
+                            .background(floatingGlassBackground(cornerRadius: 12))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(theme.cardStroke, lineWidth: 1)
+                            )
+
+                        Text("\(visibleAlerts.count)")
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(badgeColor, in: Capsule())
+                            .offset(x: 4, y: -4)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(visibleAlerts.count) active weather alerts in view")
+            }
+        }
     }
 
-    private var playbackControls: some View {
-        HStack(spacing: 12) {
+    private var badgeColor: Color {
+        guard let highest = visibleAlerts.first?.category else { return JWTone.red }
+        let rgb = highest.rgb
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    private func floatingIconButton(icon: RadarVectorIcon.Kind, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            RadarVectorIcon(kind: icon, size: 17)
+                .foregroundStyle(theme.text)
+                .frame(width: 40, height: 40)
+                .background(floatingGlassBackground(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(theme.cardStroke, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var bottomDock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if mosaic == nil {
+                Text("NOAA radar covers the mainland United States, Alaska, Hawaii, the Caribbean, and Guam. This place is outside that coverage, so there is no radar image to play.")
+                    .font(.caption)
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                noaaCreditLink
+            } else {
+                playbackControlsRow
+                windowAndSpeedRow
+                dynamicLegendStrip
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(floatingGlassBackground(cornerRadius: JWMetrics.radius))
+        .overlay(
+            RoundedRectangle(cornerRadius: JWMetrics.radius, style: .continuous)
+                .stroke(theme.cardStroke, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: .black.opacity(0.32), radius: 22, y: 10)
+    }
+
+    private var playbackControlsRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                stepFrame(delta: -1)
+            } label: {
+                RadarVectorIcon(kind: .stepBack, size: 13)
+                    .foregroundStyle(theme.text)
+                    .frame(width: 30, height: 32)
+                    .background(theme.stat, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(theme.statStroke, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(noaaFrames.count < 2)
+            .opacity(noaaFrames.count < 2 ? 0.45 : 1)
+            .accessibilityLabel("Previous radar frame")
+
             Button {
                 setPlaying(!playing)
             } label: {
-                Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.body.weight(.semibold))
+                RadarVectorIcon(kind: playing ? .pause : .play, size: 14)
                     .foregroundStyle(theme.text)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 36, height: 34)
                     .background(theme.glassStrong, in: Circle())
                     .overlay(Circle().stroke(theme.cardStroke, lineWidth: 1))
             }
@@ -175,6 +382,20 @@ struct RadarView: View {
             .disabled(noaaFrames.count < 2)
             .opacity(noaaFrames.count < 2 ? 0.45 : 1)
             .accessibilityLabel(playing ? "Pause radar" : "Play radar")
+
+            Button {
+                stepFrame(delta: 1)
+            } label: {
+                RadarVectorIcon(kind: .stepForward, size: 13)
+                    .foregroundStyle(theme.text)
+                    .frame(width: 30, height: 32)
+                    .background(theme.stat, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(theme.statStroke, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(noaaFrames.count < 2)
+            .opacity(noaaFrames.count < 2 ? 0.45 : 1)
+            .accessibilityLabel("Next radar frame")
 
             if noaaFrames.count > 1 {
                 Slider(
@@ -191,64 +412,546 @@ struct RadarView: View {
                 .tint(theme.accent)
                 .accessibilityLabel("Radar time")
             } else if radarLoading {
-                SkeletonBar(width: 96, height: 10)
+                SkeletonBar(width: 110, height: 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(statusLine)
+                Text(noaaError ?? "One radar frame")
                     .font(.caption)
                     .foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    /// Qualitative echo key for the NOAA reflectivity ramp.
-    private var intensityLegend: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("INTENSITY")
-                .font(JWFont.eyebrow)
-                .tracking(1.1)
-                .foregroundStyle(theme.muted)
+    private var windowAndSpeedRow: some View {
+        HStack(spacing: 8) {
             HStack(spacing: 4) {
-                ForEach(Self.legendStops, id: \.label) { stop in
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(stop.color)
-                        .frame(height: 8)
-                        .accessibilityHidden(true)
+                ForEach(RadarLoopWindow.allCases) { window in
+                    Button {
+                        loopWindow = window
+                    } label: {
+                        Text(window.label)
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(loopWindow == window ? theme.text : theme.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                loopWindow == window ? theme.glassStrong : theme.chip,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    loopWindow == window ? theme.cardStroke : theme.chipStroke,
+                                    lineWidth: 1
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            HStack {
-                Text("Light")
-                Spacer()
-                Text("Heavy")
+
+            Button {
+                playbackSpeed = playbackSpeed.next
+            } label: {
+                Text(playbackSpeed.label)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(theme.text)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(theme.stat, in: Capsule())
+                    .overlay(Capsule().stroke(theme.statStroke, lineWidth: 1))
             }
-            .font(.caption2)
-            .foregroundStyle(theme.faint)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Playback speed \(playbackSpeed.label)")
+
+            Spacer(minLength: 6)
+
+            noaaCreditLink
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Precipitation intensity from light to heavy")
     }
 
-    private static let legendStops: [(label: String, color: Color)] = [
-        ("Light", Color(red: 110 / 255, green: 210 / 255, blue: 235 / 255)),
-        ("Moderate", Color(red: 80 / 255, green: 200 / 255, blue: 90 / 255)),
-        ("Steady", Color(red: 250 / 255, green: 214 / 255, blue: 60 / 255)),
-        ("Heavy", Color(red: 245 / 255, green: 130 / 255, blue: 40 / 255)),
-        ("Intense", Color(red: 230 / 255, green: 50 / 255, blue: 55 / 255))
-    ]
-
-    /// No frames yet and nothing has failed.
-    private var radarLoading: Bool { noaaFrames.isEmpty && noaaError == nil }
-
-    private var statusLine: String {
-        if noaaFrames.isEmpty { return noaaError ?? "Loading radar…" }
-        return "One radar frame"
+    private var noaaCreditLink: some View {
+        Link(destination: APIEndpoints.noaaRadarCredit) {
+            Text("NOAA / NWS MRMS")
+                .font(.caption2.weight(.semibold))
+                .underline()
+        }
+        .accessibilityLabel("NOAA / NWS MRMS")
+        .accessibilityIdentifier("noaa-radar-credit")
     }
 
-    private var timeLabel: String {
+    @ViewBuilder
+    private var dynamicLegendStrip: some View {
+        switch effectiveProduct {
+        case .baseReflectivity, .compositeReflectivity:
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    ForEach(Self.reflectivityStops, id: \.label) { stop in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(stop.color)
+                            .frame(height: 6)
+                            .accessibilityHidden(true)
+                    }
+                }
+                HStack {
+                    Text("Light")
+                    Spacer()
+                    Text("Moderate")
+                    Spacer()
+                    Text("Extreme")
+                }
+                .font(.caption2)
+                .foregroundStyle(theme.faint)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Reflectivity intensity from light to extreme")
+
+        case .precipType:
+            HStack(spacing: 12) {
+                ForEach(Self.precipTypeStops, id: \.label) { stop in
+                    HStack(spacing: 5) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(stop.color)
+                            .frame(width: 10, height: 10)
+                        Text(stop.label)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Precipitation type: rain, mix, freezing rain, snow")
+
+        case .echoTops:
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    ForEach(Self.echoTopStops, id: \.label) { stop in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(stop.color)
+                            .frame(height: 6)
+                            .accessibilityHidden(true)
+                    }
+                }
+                HStack {
+                    Text("10k ft")
+                    Spacer()
+                    Text("30k ft")
+                    Spacer()
+                    Text("50k+ ft")
+                }
+                .font(.caption2)
+                .foregroundStyle(theme.faint)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Storm echo top height from 10 thousand to 50 thousand feet")
+        }
+    }
+
+    private var layersSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionEyebrow(title: "Radar Product")
+                        ForEach(NOAARadarProduct.allCases) { product in
+                            let available = mosaic.map { product.isAvailable(for: $0) } ?? false
+                            let isSelected = effectiveProduct == product
+                            Button {
+                                guard available else { return }
+                                selectedProduct = product
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(product.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(available ? theme.text : theme.faint)
+                                        if !available {
+                                            Text("CONUS only")
+                                                .font(.caption2)
+                                                .foregroundStyle(theme.faint)
+                                        }
+                                    }
+                                    Spacer()
+                                    Circle()
+                                        .fill(isSelected ? theme.accent : Color.clear)
+                                        .frame(width: 10, height: 10)
+                                        .overlay(
+                                            Circle().stroke(
+                                                isSelected ? theme.accent : theme.cardStroke,
+                                                lineWidth: 1.5
+                                            )
+                                        )
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(
+                                    isSelected ? theme.glassStrong : theme.stat,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(isSelected ? theme.cardStroke : theme.statStroke, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!available)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionEyebrow(title: "Weather Alerts")
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("NWS Alert Polygons")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(theme.text)
+                                Text(alertsSummaryLine)
+                                    .font(.caption)
+                                    .foregroundStyle(theme.muted)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $alertsEnabled)
+                                .labelsHidden()
+                                .tint(theme.accent)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(theme.statStroke, lineWidth: 1)
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionEyebrow(title: "Map Style")
+                        HStack(spacing: 8) {
+                            ForEach(RadarMapStyle.allCases) { style in
+                                let selected = mapStyle == style
+                                Button {
+                                    mapStyle = style
+                                } label: {
+                                    Text(style.rawValue)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(selected ? theme.text : theme.muted)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            selected ? theme.glassStrong : theme.stat,
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .stroke(selected ? theme.cardStroke : theme.statStroke, lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            SectionEyebrow(title: "Radar Opacity")
+                            Spacer()
+                            Text("\(Int((radarOpacity * 100).rounded()))%")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(theme.text)
+                        }
+                        Slider(value: $radarOpacity, in: 0.30...1.0, step: 0.05)
+                            .tint(theme.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(theme.statStroke, lineWidth: 1)
+                            )
+                    }
+                }
+                .padding(16)
+            }
+            .background(theme.background.ignoresSafeArea())
+            .navigationTitle("Layers")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showLayersSheet = false
+                    } label: {
+                        RadarVectorIcon(kind: .close, size: 13)
+                            .foregroundStyle(theme.text)
+                            .frame(width: 28, height: 28)
+                    }
+                    .accessibilityLabel("Close layers")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(theme.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private var alertsListSheet: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if visibleAlerts.isEmpty {
+                        Text("No active alert polygons in the current map view.")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.muted)
+                            .padding(16)
+                    } else {
+                        ForEach(visibleAlerts) { alert in
+                            NavigationLink {
+                                ScrollView {
+                                    alertDetailContent(alert)
+                                        .padding(16)
+                                }
+                                .background(theme.background.ignoresSafeArea())
+                                .navigationTitle("Weather Alert")
+                                .navigationBarTitleDisplayMode(.inline)
+                            } label: {
+                                alertSummaryRow(alert)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(theme.background.ignoresSafeArea())
+            .navigationTitle("Active Alerts")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showAlertsSheet = false
+                    } label: {
+                        RadarVectorIcon(kind: .close, size: 13)
+                            .foregroundStyle(theme.text)
+                            .frame(width: 28, height: 28)
+                    }
+                    .accessibilityLabel("Close alerts")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(theme.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private func alertSummaryRow(_ alert: NWSRadarAlert) -> some View {
+        let rgb = alert.category.rgb
+        let tint = Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+        return HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(tint)
+                .frame(width: 4)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(alert.event)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.text)
+                    Spacer()
+                    Text(alert.severity)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(tint)
+                }
+                if let expires = alert.expiresClock {
+                    Text("Until \(expires)")
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                }
+                if let area = alert.areaDesc, !area.isEmpty {
+                    Text(area)
+                        .font(.caption)
+                        .foregroundStyle(theme.faint)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(theme.statStroke, lineWidth: 1)
+        )
+    }
+
+    private func alertDetailSheet(_ alert: NWSRadarAlert) -> some View {
+        NavigationStack {
+            ScrollView {
+                alertDetailContent(alert)
+                    .padding(16)
+            }
+            .background(theme.background.ignoresSafeArea())
+            .navigationTitle("Weather Alert")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        selectedAlert = nil
+                    } label: {
+                        RadarVectorIcon(kind: .close, size: 13)
+                            .foregroundStyle(theme.text)
+                            .frame(width: 28, height: 28)
+                    }
+                    .accessibilityLabel("Close alert details")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(theme.background)
+        .preferredColorScheme(.dark)
+    }
+
+    private func alertDetailContent(_ alert: NWSRadarAlert) -> some View {
+        let rgb = alert.category.rgb
+        let tint = Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 10, height: 10)
+                Text(alert.severity.uppercased())
+                    .font(JWFont.eyebrow)
+                    .tracking(1.0)
+                    .foregroundStyle(tint)
+                if let urgency = alert.urgency, !urgency.isEmpty {
+                    Text("· \(urgency)")
+                        .font(JWFont.eyebrow)
+                        .foregroundStyle(theme.muted)
+                }
+            }
+
+            Text(alert.event)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(theme.text)
+
+            VStack(alignment: .leading, spacing: 6) {
+                if let effective = alert.effectiveClock {
+                    HStack {
+                        Text("Effective")
+                            .foregroundStyle(theme.muted)
+                        Spacer()
+                        Text(effective)
+                            .foregroundStyle(theme.text)
+                    }
+                    .font(.caption)
+                }
+                if let expires = alert.expiresClock {
+                    HStack {
+                        Text("Expires")
+                            .foregroundStyle(theme.muted)
+                        Spacer()
+                        Text(expires)
+                            .foregroundStyle(theme.text)
+                    }
+                    .font(.caption)
+                }
+            }
+            .padding(12)
+            .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(theme.statStroke, lineWidth: 1)
+            )
+
+            if let area = alert.areaDesc, !area.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionEyebrow(title: "Area")
+                    Text(area)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let headline = alert.headline, !headline.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionEyebrow(title: "Headline")
+                    Text(headline)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let description = alert.description, !description.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionEyebrow(title: "Details")
+                    Text(description)
+                        .font(.caption)
+                        .foregroundStyle(theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let instruction = alert.instruction, !instruction.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionEyebrow(title: "Preparedness")
+                    Text(instruction)
+                        .font(.caption)
+                        .foregroundStyle(theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(theme.statStroke, lineWidth: 1)
+                )
+            }
+        }
+    }
+
+    private var alertsSummaryLine: String {
+        if activeAlerts.isEmpty { return "No active polygon alerts" }
+        let inView = visibleAlerts.count
+        if inView > 0 {
+            return "\(inView) in view · \(activeAlerts.count) nationwide"
+        }
+        return "\(activeAlerts.count) active nationwide"
+    }
+
+    private var unavailableBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Radar unavailable")
+                .font(.headline)
+            Text("This place is outside NOAA radar coverage.")
+                .font(.subheadline)
+                .foregroundStyle(theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(floatingGlassBackground(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(theme.cardStroke, lineWidth: 1)
+        )
+        .padding(28)
+        .accessibilityIdentifier("radar-unavailable")
+    }
+
+    private func floatingGlassBackground(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return ZStack {
+            shape.fill(.ultraThinMaterial).opacity(0.45)
+            shape.fill(theme.background.opacity(0.84))
+            shape.fill(theme.card.opacity(0.35))
+        }
+    }
+
+    private var frameStatus: (isLive: Bool, text: String)? {
+        guard noaaFrames.indices.contains(noaaIndex), let latest = noaaFrames.last else { return nil }
+        let current = noaaFrames[noaaIndex]
         let formatter = Self.timeFormatter(utcOffset: model.weather?.utcOffset ?? 0)
-        guard noaaFrames.indices.contains(noaaIndex) else {
-            return noaaError ?? "Loading radar…"
-        }
-        return formatter.string(from: noaaFrames[noaaIndex].time)
+        let localTime = formatter.string(from: current.time)
+        return NOAATime.relativeLabel(for: current.time, latest: latest.time, localTime: localTime)
     }
 
     private static var timeFormatters: [Int: DateFormatter] = [:]
@@ -256,47 +959,110 @@ struct RadarView: View {
     private static func timeFormatter(utcOffset: Int) -> DateFormatter {
         if let cached = timeFormatters[utcOffset] { return cached }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: utcOffset)
-        formatter.setLocalizedDateFormatFromTemplate("EEE h:mm a")
+        formatter.dateFormat = "h:mm a"
+        formatter.amSymbol = "AM"
+        formatter.pmSymbol = "PM"
         timeFormatters[utcOffset] = formatter
         return formatter
     }
 
+    private static let reflectivityStops: [(label: String, color: Color)] = [
+        ("Light", Color(red: 110 / 255, green: 210 / 255, blue: 235 / 255)),
+        ("Moderate", Color(red: 80 / 255, green: 200 / 255, blue: 90 / 255)),
+        ("Steady", Color(red: 250 / 255, green: 214 / 255, blue: 60 / 255)),
+        ("Heavy", Color(red: 245 / 255, green: 130 / 255, blue: 40 / 255)),
+        ("Extreme", Color(red: 230 / 255, green: 50 / 255, blue: 55 / 255))
+    ]
+
+    private static let precipTypeStops: [(label: String, color: Color)] = [
+        ("Rain", Color(red: 34 / 255, green: 197 / 255, blue: 94 / 255)),
+        ("Mix", Color(red: 251 / 255, green: 191 / 255, blue: 36 / 255)),
+        ("Ice", Color(red: 236 / 255, green: 72 / 255, blue: 153 / 255)),
+        ("Snow", Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255))
+    ]
+
+    private static let echoTopStops: [(label: String, color: Color)] = [
+        ("10k", Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255)),
+        ("20k", Color(red: 74 / 255, green: 222 / 255, blue: 128 / 255)),
+        ("30k", Color(red: 250 / 255, green: 204 / 255, blue: 21 / 255)),
+        ("40k", Color(red: 249 / 255, green: 115 / 255, blue: 22 / 255)),
+        ("50k+", Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255))
+    ]
+
     private func refreshLoop() async {
         await refreshNOAA(resetToLatest: false)
+        await refreshAlertsIfNeeded(force: true)
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
             if Task.isCancelled { return }
             if isActive {
                 await refreshNOAA(resetToLatest: false)
+                await refreshAlertsIfNeeded(force: false)
+            }
+        }
+    }
+
+    private func refreshAlertsIfNeeded(force: Bool) async {
+        if !force, let lastAlertsFetch, Date().timeIntervalSince(lastAlertsFetch) < 180 {
+            return
+        }
+        do {
+            let fetched = try await NWSRadarAlertsParser.fetchActiveAlerts(userAgent: Secrets.nwsUserAgent)
+            activeAlerts = fetched
+            alertsRevision += 1
+            lastAlertsFetch = Date()
+        } catch {
+            if activeAlerts.isEmpty {
+                lastAlertsFetch = nil
             }
         }
     }
 
     private func refreshNOAA(resetToLatest: Bool) async {
         guard let mosaic else { return }
-        let requested = mosaic.id
+        let requestedMosaic = mosaic.id
+        let requestedProduct = effectiveProduct
         do {
-            let loaded = try await NOAARadarCatalog.load(mosaic: mosaic, userAgent: Secrets.nwsUserAgent)
-            guard self.mosaic?.id == requested else { return }
-            let wasLatest = noaaFrames.isEmpty || noaaIndex >= noaaFrames.count - 1
-            let previous = noaaFrames.indices.contains(noaaIndex) ? noaaFrames[noaaIndex].stamp : nil
-            let oldToken = settleToken
-            noaaFrames = loaded
-            if resetToLatest || wasLatest {
-                noaaIndex = max(loaded.count - 1, 0)
-            } else if let previous, let kept = loaded.firstIndex(where: { $0.stamp == previous }) {
-                noaaIndex = kept
-            } else {
-                noaaIndex = max(loaded.count - 1, 0)
-            }
-            if settleToken != oldToken { tilesSettled = false }
+            let loaded = try await NOAARadarCatalog.load(
+                mosaic: mosaic,
+                product: requestedProduct,
+                userAgent: Secrets.nwsUserAgent
+            )
+            guard self.mosaic?.id == requestedMosaic, self.effectiveProduct == requestedProduct else { return }
+            allNoaaFrames = loaded
+            applyLoopWindow(resetToLatest: resetToLatest)
             noaaError = loaded.isEmpty ? "NOAA radar unavailable" : nil
-            if loaded.count < 2 { setPlaying(false) }
         } catch {
+            guard self.mosaic?.id == requestedMosaic, self.effectiveProduct == requestedProduct else { return }
             if noaaFrames.isEmpty { noaaError = "NOAA radar unavailable" }
         }
+    }
+
+    private func applyLoopWindow(resetToLatest: Bool) {
+        let wasLatest = noaaFrames.isEmpty || noaaIndex >= noaaFrames.count - 1
+        let previousStamp = noaaFrames.indices.contains(noaaIndex) ? noaaFrames[noaaIndex].stamp : nil
+        let oldToken = settleToken
+        let filtered = loopWindow.filter(allNoaaFrames)
+        noaaFrames = filtered
+        if resetToLatest || wasLatest {
+            noaaIndex = max(filtered.count - 1, 0)
+        } else if let previousStamp, let kept = filtered.firstIndex(where: { $0.stamp == previousStamp }) {
+            noaaIndex = kept
+        } else {
+            noaaIndex = max(filtered.count - 1, 0)
+        }
+        if settleToken != oldToken { tilesSettled = false }
+        if filtered.count < 2 { setPlaying(false) }
+    }
+
+    private func stepFrame(delta: Int) {
+        guard noaaFrames.count > 1 else { return }
+        setPlaying(false)
+        let count = noaaFrames.count
+        let next = ((noaaIndex + delta) % count + count) % count
+        selectFrame(next)
     }
 
     private func selectFrame(_ index: Int) {
@@ -320,9 +1086,11 @@ struct RadarView: View {
         while !Task.isCancelled && playing && noaaFrames.count > 1 {
             let shownAt = Date()
             while !Task.isCancelled && playing && !tilesSettled && Date().timeIntervalSince(shownAt) < 4 {
-                try? await Task.sleep(nanoseconds: 50_000_000)
+                try? await Task.sleep(nanoseconds: 40_000_000)
             }
-            let remain = 0.85 - Date().timeIntervalSince(shownAt)
+            let isLatestFrame = noaaIndex >= noaaFrames.count - 1
+            let targetDuration = isLatestFrame ? RadarPlaybackSpeed.latestFrameHoldSeconds : playbackSpeed.frameDuration
+            let remain = targetDuration - Date().timeIntervalSince(shownAt)
             if remain > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(remain * 1_000_000_000))
             }
@@ -333,21 +1101,164 @@ struct RadarView: View {
     }
 }
 
+struct RadarDistancePin: Equatable {
+    let coordinate: GeoCoordinate
+    let calloutText: String
+}
+
+private struct RadarVectorIcon: View {
+    enum Kind {
+        case play
+        case pause
+        case stepBack
+        case stepForward
+        case layers
+        case recenter
+        case alerts
+        case close
+    }
+
+    let kind: Kind
+    let size: CGFloat
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let w = canvasSize.width
+            let h = canvasSize.height
+            let stroke = StrokeStyle(lineWidth: max(1.5, w * 0.105), lineCap: .round, lineJoin: .round)
+
+            switch kind {
+            case .play:
+                var path = Path()
+                path.move(to: CGPoint(x: w * 0.24, y: h * 0.14))
+                path.addLine(to: CGPoint(x: w * 0.86, y: h * 0.50))
+                path.addLine(to: CGPoint(x: w * 0.24, y: h * 0.86))
+                path.closeSubpath()
+                context.fill(path, with: .foreground)
+
+            case .pause:
+                let barW = w * 0.24
+                let left = CGRect(x: w * 0.20, y: h * 0.16, width: barW, height: h * 0.68)
+                let right = CGRect(x: w * 0.56, y: h * 0.16, width: barW, height: h * 0.68)
+                context.fill(Path(roundedRect: left, cornerRadius: 2), with: .foreground)
+                context.fill(Path(roundedRect: right, cornerRadius: 2), with: .foreground)
+
+            case .stepBack:
+                let bar = CGRect(x: w * 0.16, y: h * 0.20, width: w * 0.14, height: h * 0.60)
+                context.fill(Path(roundedRect: bar, cornerRadius: 1.5), with: .foreground)
+                var tri = Path()
+                tri.move(to: CGPoint(x: w * 0.82, y: h * 0.20))
+                tri.addLine(to: CGPoint(x: w * 0.36, y: h * 0.50))
+                tri.addLine(to: CGPoint(x: w * 0.82, y: h * 0.80))
+                tri.closeSubpath()
+                context.fill(tri, with: .foreground)
+
+            case .stepForward:
+                var tri = Path()
+                tri.move(to: CGPoint(x: w * 0.18, y: h * 0.20))
+                tri.addLine(to: CGPoint(x: w * 0.64, y: h * 0.50))
+                tri.addLine(to: CGPoint(x: w * 0.18, y: h * 0.80))
+                tri.closeSubpath()
+                context.fill(tri, with: .foreground)
+                let bar = CGRect(x: w * 0.70, y: h * 0.20, width: w * 0.14, height: h * 0.60)
+                context.fill(Path(roundedRect: bar, cornerRadius: 1.5), with: .foreground)
+
+            case .layers:
+                var top = Path()
+                top.move(to: CGPoint(x: w * 0.50, y: h * 0.14))
+                top.addLine(to: CGPoint(x: w * 0.88, y: h * 0.34))
+                top.addLine(to: CGPoint(x: w * 0.50, y: h * 0.54))
+                top.addLine(to: CGPoint(x: w * 0.12, y: h * 0.34))
+                top.closeSubpath()
+                context.stroke(top, with: .foreground, style: stroke)
+
+                var mid = Path()
+                mid.move(to: CGPoint(x: w * 0.14, y: h * 0.52))
+                mid.addLine(to: CGPoint(x: w * 0.50, y: h * 0.70))
+                mid.addLine(to: CGPoint(x: w * 0.86, y: h * 0.52))
+                context.stroke(mid, with: .foreground, style: stroke)
+
+                var low = Path()
+                low.move(to: CGPoint(x: w * 0.14, y: h * 0.70))
+                low.addLine(to: CGPoint(x: w * 0.50, y: h * 0.88))
+                low.addLine(to: CGPoint(x: w * 0.86, y: h * 0.70))
+                context.stroke(low, with: .foreground, style: stroke)
+
+            case .recenter:
+                let ring = CGRect(x: w * 0.22, y: h * 0.22, width: w * 0.56, height: h * 0.56)
+                context.stroke(Path(ellipseIn: ring), with: .foreground, style: stroke)
+                let centerDot = CGRect(x: w * 0.42, y: h * 0.42, width: w * 0.16, height: h * 0.16)
+                context.fill(Path(ellipseIn: centerDot), with: .foreground)
+                var ticks = Path()
+                ticks.move(to: CGPoint(x: w * 0.50, y: h * 0.08))
+                ticks.addLine(to: CGPoint(x: w * 0.50, y: h * 0.22))
+                ticks.move(to: CGPoint(x: w * 0.50, y: h * 0.78))
+                ticks.addLine(to: CGPoint(x: w * 0.50, y: h * 0.92))
+                ticks.move(to: CGPoint(x: h * 0.08, y: h * 0.50))
+                ticks.addLine(to: CGPoint(x: h * 0.22, y: h * 0.50))
+                ticks.move(to: CGPoint(x: h * 0.78, y: h * 0.50))
+                ticks.addLine(to: CGPoint(x: h * 0.92, y: h * 0.50))
+                context.stroke(ticks, with: .foreground, style: stroke)
+
+            case .alerts:
+                var tri = Path()
+                tri.move(to: CGPoint(x: w * 0.50, y: h * 0.14))
+                tri.addLine(to: CGPoint(x: w * 0.88, y: h * 0.84))
+                tri.addLine(to: CGPoint(x: w * 0.12, y: h * 0.84))
+                tri.closeSubpath()
+                context.stroke(tri, with: .foreground, style: stroke)
+                var stem = Path()
+                stem.move(to: CGPoint(x: w * 0.50, y: h * 0.40))
+                stem.addLine(to: CGPoint(x: w * 0.50, y: h * 0.60))
+                context.stroke(stem, with: .foreground, style: stroke)
+                let dot = CGRect(x: w * 0.44, y: h * 0.69, width: w * 0.12, height: h * 0.12)
+                context.fill(Path(ellipseIn: dot), with: .foreground)
+
+            case .close:
+                var cross = Path()
+                cross.move(to: CGPoint(x: w * 0.20, y: h * 0.20))
+                cross.addLine(to: CGPoint(x: w * 0.80, y: h * 0.80))
+                cross.move(to: CGPoint(x: w * 0.80, y: h * 0.20))
+                cross.addLine(to: CGPoint(x: w * 0.20, y: h * 0.80))
+                context.stroke(cross, with: .foreground, style: stroke)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 struct RadarMapView: UIViewRepresentable {
     enum Layer: Equatable {
         case empty
-        case noaa(mosaicID: String, stamp: String, token: String)
+        case noaa(
+            mosaicID: String,
+            product: NOAARadarProduct,
+            stamp: String,
+            allStamps: [String],
+            token: String
+        )
     }
 
     let coordinate: CLLocationCoordinate2D
     let title: String
     let layer: Layer
+    let mapStyle: RadarMapStyle
+    let radarOpacity: Double
+    let alerts: [NWSRadarAlert]
+    let alertsRevision: Int
+    let recenterToken: Int
+    let distancePin: RadarDistancePin?
     let onTilesSettled: (String) -> Void
+    let onRegionChange: (RadarBounds) -> Void
+    let onTapCoordinate: (GeoCoordinate) -> Void
+    let onLongPressCoordinate: (GeoCoordinate) -> Void
+    let onDismissDistancePin: () -> Void
 
     func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator()
         coordinator.noaa.onSettled = { [weak coordinator] token in
-            coordinator?.onSettled?(token)
+            coordinator?.onTilesSettled?(token)
         }
         return coordinator
     }
@@ -355,16 +1266,36 @@ struct RadarMapView: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.overrideUserInterfaceStyle = .dark
-        let config = MKStandardMapConfiguration(emphasisStyle: .muted)
-        config.pointOfInterestFilter = .excludingAll
-        map.preferredConfiguration = config
+        applyMapStyle(.dark, to: map)
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        map.addGestureRecognizer(tap)
+
+        let longPress = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleLongPress(_:))
+        )
+        longPress.minimumPressDuration = 0.45
+        longPress.delegate = context.coordinator
+        map.addGestureRecognizer(longPress)
+
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let coordinator = context.coordinator
-        coordinator.onSettled = onTilesSettled
+        coordinator.onTilesSettled = onTilesSettled
+        coordinator.onRegionChange = onRegionChange
+        coordinator.onTapCoordinate = onTapCoordinate
+        coordinator.onLongPressCoordinate = onLongPressCoordinate
+        coordinator.onDismissDistancePin = onDismissDistancePin
+
+        if coordinator.lastMapStyle != mapStyle {
+            applyMapStyle(mapStyle, to: map)
+            coordinator.lastMapStyle = mapStyle
+        }
 
         let moved = coordinator.lastCoordinate.map { previous in
             abs(previous.latitude - coordinate.latitude) > 0.00001
@@ -379,45 +1310,246 @@ struct RadarMapView: UIViewRepresentable {
                 animated: false
             )
             coordinator.lastCoordinate = coordinate
+            coordinator.lastRecenterToken = recenterToken
+            coordinator.notifyRegion(map)
+        } else if coordinator.lastRecenterToken != recenterToken {
+            coordinator.lastRecenterToken = recenterToken
+            map.setRegion(
+                MKCoordinateRegion(
+                    center: coordinate,
+                    span: MKCoordinateSpan(latitudeDelta: 1.2, longitudeDelta: 1.2)
+                ),
+                animated: true
+            )
         }
+
         if moved || coordinator.lastTitle != title {
-            map.removeAnnotations(map.annotations)
-            let pin = MKPointAnnotation()
+            let existing = map.annotations.filter { $0 is RadarPlaceAnnotation }
+            map.removeAnnotations(existing)
+            let pin = RadarPlaceAnnotation()
             pin.coordinate = coordinate
             pin.title = title
             map.addAnnotation(pin)
             coordinator.lastTitle = title
         }
 
+        if coordinator.lastDistancePin != distancePin {
+            let existing = map.annotations.filter { $0 is RadarDistanceAnnotation }
+            map.removeAnnotations(existing)
+            if let distancePin {
+                let pin = RadarDistanceAnnotation()
+                pin.coordinate = CLLocationCoordinate2D(
+                    latitude: distancePin.coordinate.latitude,
+                    longitude: distancePin.coordinate.longitude
+                )
+                pin.calloutText = distancePin.calloutText
+                map.addAnnotation(pin)
+            }
+            coordinator.lastDistancePin = distancePin
+        }
+
+        let alertsKey = alerts.isEmpty ? -1 : alertsRevision
+        if coordinator.lastAlertsKey != alertsKey {
+            coordinator.syncAlertOverlays(alerts, on: map)
+            coordinator.lastAlertsKey = alertsKey
+        }
+
+        if abs(coordinator.radarOpacity - radarOpacity) > 0.001 {
+            coordinator.radarOpacity = radarOpacity
+            coordinator.noaa.applyOpacity(radarOpacity, on: map)
+        }
+
         switch layer {
         case .empty:
             coordinator.noaa.deactivate(on: map)
-        case .noaa(let mosaicID, let stamp, let token):
+        case .noaa(let mosaicID, let product, let stamp, let allStamps, let token):
             if let mosaic = NOAAMosaic.mosaic(id: mosaicID) {
-                coordinator.noaa.activate(mosaic: mosaic, stamp: stamp, token: token, map: map)
+                coordinator.noaa.activate(
+                    mosaic: mosaic,
+                    product: product,
+                    stamp: stamp,
+                    allStamps: allStamps,
+                    token: token,
+                    opacity: radarOpacity,
+                    map: map
+                )
             } else {
                 coordinator.noaa.deactivate(on: map)
             }
         }
     }
 
-    final class Coordinator: NSObject, MKMapViewDelegate {
+    private func applyMapStyle(_ style: RadarMapStyle, to map: MKMapView) {
+        switch style {
+        case .dark:
+            map.overrideUserInterfaceStyle = .dark
+            let config = MKStandardMapConfiguration(emphasisStyle: .muted)
+            config.pointOfInterestFilter = .excludingAll
+            map.preferredConfiguration = config
+        case .hybrid:
+            map.overrideUserInterfaceStyle = .dark
+            let config = MKHybridMapConfiguration()
+            config.pointOfInterestFilter = .excludingAll
+            map.preferredConfiguration = config
+        case .satellite:
+            map.overrideUserInterfaceStyle = .dark
+            map.preferredConfiguration = MKImageryMapConfiguration()
+        case .standard:
+            map.overrideUserInterfaceStyle = .light
+            let config = MKStandardMapConfiguration(emphasisStyle: .default)
+            config.pointOfInterestFilter = .excludingAll
+            map.preferredConfiguration = config
+        }
+    }
+
+    final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         let noaa = NOAARadarLayer()
-        var onSettled: ((String) -> Void)?
+        var onTilesSettled: ((String) -> Void)?
+        var onRegionChange: ((RadarBounds) -> Void)?
+        var onTapCoordinate: ((GeoCoordinate) -> Void)?
+        var onLongPressCoordinate: ((GeoCoordinate) -> Void)?
+        var onDismissDistancePin: (() -> Void)?
+
         var lastCoordinate: CLLocationCoordinate2D?
         var lastTitle: String?
+        var lastMapStyle: RadarMapStyle?
+        var lastRecenterToken = 0
+        var lastDistancePin: RadarDistancePin?
+        var lastAlertsKey = -2
+        var radarOpacity: Double = 0.85
+
+        private var alertOverlays: [MKPolygon] = []
+        private var alertCategories: [ObjectIdentifier: RadarAlertCategory] = [:]
+
+        func syncAlertOverlays(_ alerts: [NWSRadarAlert], on map: MKMapView) {
+            if !alertOverlays.isEmpty {
+                map.removeOverlays(alertOverlays)
+                alertOverlays.removeAll()
+                alertCategories.removeAll()
+            }
+            guard !alerts.isEmpty else { return }
+
+            var newPolygons: [MKPolygon] = []
+            for alert in alerts {
+                for poly in alert.polygons {
+                    var outerCoords = poly.outer.map {
+                        CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+                    }
+                    let holes = poly.holes.map { ring -> MKPolygon in
+                        var holeCoords = ring.map {
+                            CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+                        }
+                        return MKPolygon(coordinates: &holeCoords, count: holeCoords.count)
+                    }
+                    let mkPoly = MKPolygon(
+                        coordinates: &outerCoords,
+                        count: outerCoords.count,
+                        interiorPolygons: holes.isEmpty ? nil : holes
+                    )
+                    alertCategories[ObjectIdentifier(mkPoly)] = alert.category
+                    newPolygons.append(mkPoly)
+                }
+            }
+            alertOverlays = newPolygons
+            if !newPolygons.isEmpty {
+                map.addOverlays(newPolygons, level: .aboveLabels)
+            }
+        }
+
+        func notifyRegion(_ mapView: MKMapView) {
+            let region = mapView.region
+            let halfLat = region.span.latitudeDelta / 2
+            let halfLon = region.span.longitudeDelta / 2
+            let bounds = RadarBounds(
+                minLat: region.center.latitude - halfLat,
+                maxLat: region.center.latitude + halfLat,
+                minLon: region.center.longitude - halfLon,
+                maxLon: region.center.longitude + halfLon
+            )
+            onRegionChange?(bounds)
+        }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             noaa.regionDidChange()
+            notifyRegion(mapView)
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if overlay is NOAAImageOverlay {
                 let created = NOAAImageRenderer(overlay: overlay)
-                created.alpha = 1
+                created.alpha = CGFloat(radarOpacity)
                 return created
             }
+            if let polygon = overlay as? MKPolygon {
+                let renderer = MKPolygonRenderer(polygon: polygon)
+                let category = alertCategories[ObjectIdentifier(polygon)] ?? .other
+                let rgb = category.rgb
+                let baseColor = UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+                renderer.fillColor = baseColor.withAlphaComponent(0.22)
+                renderer.strokeColor = baseColor.withAlphaComponent(0.92)
+                renderer.lineWidth = 2.0
+                return renderer
+            }
             return MKOverlayRenderer(overlay: overlay)
+        }
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if annotation is RadarDistanceAnnotation {
+                let view = (mapView.dequeueReusableAnnotationView(withIdentifier: RadarDistanceAnnotationView.reuseID)
+                    as? RadarDistanceAnnotationView)
+                    ?? RadarDistanceAnnotationView(
+                        annotation: annotation,
+                        reuseIdentifier: RadarDistanceAnnotationView.reuseID
+                    )
+                view.annotation = annotation
+                if let distance = annotation as? RadarDistanceAnnotation {
+                    view.configure(text: distance.calloutText)
+                }
+                return view
+            }
+            if annotation is RadarPlaceAnnotation {
+                let view = (mapView.dequeueReusableAnnotationView(withIdentifier: RadarPlaceAnnotationView.reuseID)
+                    as? RadarPlaceAnnotationView)
+                    ?? RadarPlaceAnnotationView(
+                        annotation: annotation,
+                        reuseIdentifier: RadarPlaceAnnotationView.reuseID
+                    )
+                view.annotation = annotation
+                return view
+            }
+            return nil
+        }
+
+        func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            mapView.deselectAnnotation(view.annotation, animated: false)
+            if view.annotation is RadarDistanceAnnotation {
+                onDismissDistancePin?()
+            }
+        }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let mapView = recognizer.view as? MKMapView else { return }
+            let point = recognizer.location(in: mapView)
+            let coord = mapView.convert(point, toCoordinateFrom: mapView)
+            onTapCoordinate?(GeoCoordinate(latitude: coord.latitude, longitude: coord.longitude))
+        }
+
+        @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            guard recognizer.state == .began, let mapView = recognizer.view as? MKMapView else { return }
+            let point = recognizer.location(in: mapView)
+            let coord = mapView.convert(point, toCoordinateFrom: mapView)
+            onLongPressCoordinate?(GeoCoordinate(latitude: coord.latitude, longitude: coord.longitude))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var current = touch.view
+            while let view = current {
+                if view is MKAnnotationView {
+                    return false
+                }
+                current = view.superview
+            }
+            return true
         }
     }
 }

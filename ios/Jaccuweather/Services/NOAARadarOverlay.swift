@@ -2,8 +2,15 @@ import Foundation
 import MapKit
 import UIKit
 
-/// One WMS GetMap for the visible region. MapKit keeps it pinned to the ground;
-/// a new frame or a settled pan replaces the image. Requests stay on EPSG:3857.
+enum RadarMapStyle: String, CaseIterable, Identifiable, Sendable {
+    case dark = "Dark"
+    case hybrid = "Hybrid"
+    case satellite = "Satellite"
+    case standard = "Standard"
+
+    var id: String { rawValue }
+}
+
 final class NOAAImageOverlay: NSObject, MKOverlay {
     var coordinate: CLLocationCoordinate2D
     var boundingMapRect: MKMapRect
@@ -25,7 +32,6 @@ final class NOAAImageRenderer: MKOverlayRenderer {
         let rect = self.rect(for: overlay.boundingMapRect)
         guard rect.width > 1, rect.height > 1 else { return }
         context.saveGState()
-        // Context y grows up; a north-up PNG has row 0 at the north edge.
         context.translateBy(x: rect.minX, y: rect.minY + rect.height)
         context.scaleBy(x: 1, y: -1)
         context.interpolationQuality = .medium
@@ -34,47 +40,212 @@ final class NOAAImageRenderer: MKOverlayRenderer {
     }
 }
 
-/// Loads NOAA frames for the map and redraws when the region or stamp changes.
+final class RadarPlaceAnnotation: MKPointAnnotation {}
+
+final class RadarDistanceAnnotation: MKPointAnnotation {
+    var calloutText: String = ""
+}
+
+final class RadarPlaceAnnotationView: MKAnnotationView {
+    static let reuseID = "RadarPlaceAnnotationView"
+
+    private let dot = UIView()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        frame = CGRect(x: 0, y: 0, width: 16, height: 16)
+        centerOffset = .zero
+        canShowCallout = false
+        dot.frame = CGRect(x: 2, y: 2, width: 12, height: 12)
+        dot.layer.cornerRadius = 6
+        dot.backgroundColor = UIColor(red: 125 / 255, green: 211 / 255, blue: 252 / 255, alpha: 1)
+        dot.layer.borderColor = UIColor.white.cgColor
+        dot.layer.borderWidth = 2
+        dot.layer.shadowColor = UIColor.black.cgColor
+        dot.layer.shadowOpacity = 0.45
+        dot.layer.shadowRadius = 4
+        dot.layer.shadowOffset = CGSize(width: 0, height: 2)
+        addSubview(dot)
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+final class RadarDistanceAnnotationView: MKAnnotationView {
+    static let reuseID = "RadarDistanceAnnotationView"
+
+    private let pill = UIView()
+    private let label = UILabel()
+    private let dismissMark = UILabel()
+    private let pinDot = UIView()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        canShowCallout = false
+        isUserInteractionEnabled = true
+
+        pinDot.backgroundColor = UIColor(red: 251 / 255, green: 191 / 255, blue: 36 / 255, alpha: 1)
+        pinDot.layer.cornerRadius = 6
+        pinDot.layer.borderColor = UIColor.white.cgColor
+        pinDot.layer.borderWidth = 2
+        pinDot.layer.shadowColor = UIColor.black.cgColor
+        pinDot.layer.shadowOpacity = 0.45
+        pinDot.layer.shadowRadius = 4
+        pinDot.layer.shadowOffset = CGSize(width: 0, height: 2)
+
+        pill.backgroundColor = UIColor(red: 13 / 255, green: 33 / 255, blue: 55 / 255, alpha: 0.92)
+        pill.layer.cornerRadius = 12
+        pill.layer.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
+        pill.layer.borderWidth = 1
+        pill.layer.shadowColor = UIColor.black.cgColor
+        pill.layer.shadowOpacity = 0.35
+        pill.layer.shadowRadius = 10
+        pill.layer.shadowOffset = CGSize(width: 0, height: 4)
+
+        label.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        label.textColor = .white
+        label.numberOfLines = 1
+
+        dismissMark.font = UIFont.systemFont(ofSize: 11, weight: .bold)
+        dismissMark.textColor = UIColor.white.withAlphaComponent(0.72)
+        dismissMark.text = "×"
+        dismissMark.textAlignment = .center
+
+        pill.addSubview(label)
+        pill.addSubview(dismissMark)
+        addSubview(pill)
+        addSubview(pinDot)
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(text: String) {
+        label.text = text
+        let maxSize = CGSize(width: 240, height: 24)
+        let textSize = label.sizeThatFits(maxSize)
+        let pillWidth = ceil(textSize.width) + 34
+        let pillHeight: CGFloat = 28
+        let dotSize: CGFloat = 12
+        let spacing: CGFloat = 6
+        let totalWidth = max(pillWidth, dotSize)
+        let totalHeight = pillHeight + spacing + dotSize
+
+        bounds = CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
+        centerOffset = CGPoint(x: 0, y: -(totalHeight / 2) + (dotSize / 2))
+
+        pill.frame = CGRect(
+            x: (totalWidth - pillWidth) / 2,
+            y: 0,
+            width: pillWidth,
+            height: pillHeight
+        )
+        label.frame = CGRect(x: 10, y: 0, width: ceil(textSize.width), height: pillHeight)
+        dismissMark.frame = CGRect(x: pillWidth - 22, y: 0, width: 16, height: pillHeight)
+        pinDot.frame = CGRect(
+            x: (totalWidth - dotSize) / 2,
+            y: pillHeight + spacing,
+            width: dotSize,
+            height: dotSize
+        )
+    }
+}
+
+/// Loads NOAA frames for the visible map rect, preloads loop frames in the background,
+/// and reapplies opacity on the active renderer without refetching tiles.
 final class NOAARadarLayer {
     let overlay = NOAAImageOverlay()
     var onSettled: ((String) -> Void)?
 
+    private struct ViewportSpec: Equatable {
+        let mosaicID: String
+        let layerID: String
+        let minX: Double
+        let minY: Double
+        let maxX: Double
+        let maxY: Double
+        let width: Int
+        let height: Int
+    }
+
+    private static let maxCachedFrames = 48
+    private static let maxConcurrentPreloads = 2
+
     private let session: URLSession
     private var mosaic: NOAAMosaic?
+    private var product: NOAARadarProduct = .baseReflectivity
     private var stamp = ""
+    private var allStamps: [String] = []
     private var token = ""
     private var active = false
     private var generation = 0
+    private var preloadGeneration = 0
     private var task: URLSessionDataTask?
     private var retryWork: DispatchWorkItem?
     private var debounce: DispatchWorkItem?
     private var appliedKey = ""
     private var inFlightKey = ""
+    private var inFlightPreloads: [String: URLSessionDataTask] = [:]
+    private var preloadQueue: [String] = []
+    private var lastViewport: ViewportSpec?
     private var pngCache: [String: Data] = [:]
     private var cacheOrder: [String] = []
     private weak var mapView: MKMapView?
+    private var opacity: Double = 0.85
 
     init() {
         let configuration = URLSessionConfiguration.default
         configuration.requestCachePolicy = .returnCacheDataElseLoad
         configuration.urlCache = URLCache(
-            memoryCapacity: 20 * 1024 * 1024,
-            diskCapacity: 80 * 1024 * 1024
+            memoryCapacity: 36 * 1024 * 1024,
+            diskCapacity: 120 * 1024 * 1024
         )
         configuration.timeoutIntervalForRequest = 20
         session = URLSession(configuration: configuration)
     }
 
-    func activate(mosaic: NOAAMosaic, stamp: String, token: String, map: MKMapView) {
-        let changed = !active || self.mosaic != mosaic || self.stamp != stamp
+    func activate(
+        mosaic: NOAAMosaic,
+        product: NOAARadarProduct,
+        stamp: String,
+        allStamps: [String],
+        token: String,
+        opacity: Double,
+        map: MKMapView
+    ) {
+        let productOrMosaicChanged = self.mosaic != mosaic || self.product != product
+        let stampsChanged = self.allStamps != allStamps
+        let frameChanged = !active || productOrMosaicChanged || self.stamp != stamp
         active = true
         self.mosaic = mosaic
+        self.product = product
         self.stamp = stamp
+        self.allStamps = allStamps
         self.token = token
+        self.opacity = opacity
         mapView = map
-        if changed {
+
+        if productOrMosaicChanged {
+            cancelPreloads()
+        }
+        if frameChanged {
             appliedKey = ""
             fetchNow()
+        } else if stampsChanged {
+            schedulePreloadsForCurrentViewport()
+        }
+    }
+
+    func applyOpacity(_ opacity: Double, on map: MKMapView) {
+        self.opacity = opacity
+        if let renderer = map.renderer(for: overlay) as? NOAAImageRenderer {
+            renderer.alpha = CGFloat(opacity)
+            renderer.setNeedsDisplay()
         }
     }
 
@@ -85,6 +256,7 @@ final class NOAARadarLayer {
         task = nil
         debounce?.cancel()
         retryWork?.cancel()
+        cancelPreloads()
         inFlightKey = ""
         appliedKey = ""
         if let map, map.overlays.contains(where: { ($0 as AnyObject) === overlay }) {
@@ -103,64 +275,100 @@ final class NOAARadarLayer {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    private func fetchNow() {
-        guard active, let mosaic, !stamp.isEmpty, let map = mapView else { return }
-        guard map.bounds.width > 2, map.bounds.height > 2 else { return }
+    private func currentViewportParameters(on map: MKMapView) -> (
+        rect: MKMapRect,
+        spec: ViewportSpec,
+        endpoint: URL,
+        layerID: String
+    )? {
+        guard let mosaic,
+              let layerID = mosaic.layerID(for: product),
+              let endpoint = mosaic.endpoint(for: product) else { return nil }
+        guard map.bounds.width > 2, map.bounds.height > 2 else { return nil }
         let region = map.region
         guard region.span.latitudeDelta > 0.02, region.span.latitudeDelta < 40,
-              region.span.longitudeDelta > 0.02, region.span.longitudeDelta < 40 else { return }
+              region.span.longitudeDelta > 0.02, region.span.longitudeDelta < 40 else { return nil }
         let rect = Self.quantized(map.visibleMapRect)
-        guard rect.size.width > 1, rect.size.height > 1 else { return }
+        guard rect.size.width > 1, rect.size.height > 1 else { return nil }
         let pixels = Self.pixelSize(bounds: map.bounds, scale: map.traitCollection.displayScale)
-        let world = MKMapSize.world.width
         let box = WebMercator.box(
             originX: rect.origin.x,
             originY: rect.origin.y,
             width: rect.size.width,
             height: rect.size.height,
-            worldWidth: world
+            worldWidth: MKMapSize.world.width
         )
-        guard let url = NOAAGetMap.url(
-            endpoint: mosaic.endpoint,
-            layer: mosaic.id,
+        let spec = ViewportSpec(
+            mosaicID: mosaic.id,
+            layerID: layerID,
             minX: box.minX,
             minY: box.minY,
             maxX: box.maxX,
             maxY: box.maxY,
             width: pixels.width,
-            height: pixels.height,
+            height: pixels.height
+        )
+        return (rect, spec, endpoint, layerID)
+    }
+
+    private func fetchNow() {
+        guard active, !stamp.isEmpty, let map = mapView,
+              let params = currentViewportParameters(on: map) else { return }
+
+        if lastViewport != params.spec {
+            lastViewport = params.spec
+            cancelPreloads()
+        }
+
+        guard let url = NOAAGetMap.url(
+            endpoint: params.endpoint,
+            layer: params.layerID,
+            minX: params.spec.minX,
+            minY: params.spec.minY,
+            maxX: params.spec.maxX,
+            maxY: params.spec.maxY,
+            width: params.spec.width,
+            height: params.spec.height,
             time: stamp
         ) else { return }
 
         let key = url.absoluteString
-        let token = token
+        let currentToken = token
         if key == appliedKey {
-            onSettled?(token)
+            onSettled?(currentToken)
+            schedulePreloads(params: params)
             return
         }
         if key == inFlightKey { return }
 
         generation += 1
-        let generation = generation
+        let activeGen = generation
         task?.cancel()
         retryWork?.cancel()
         inFlightKey = ""
+
         if let cached = pngCache[key], let image = Self.cgImage(from: cached) {
-            apply(image: image, rect: rect, on: map)
+            apply(image: image, rect: params.rect, on: map)
             appliedKey = key
-            onSettled?(token)
+            onSettled?(currentToken)
+            schedulePreloads(params: params)
             return
+        }
+
+        if let preloadTask = inFlightPreloads.removeValue(forKey: key) {
+            preloadTask.cancel()
         }
 
         inFlightKey = key
         startRequest(
             url: url,
             key: key,
-            rect: rect,
-            token: token,
-            generation: generation,
+            rect: params.rect,
+            token: currentToken,
+            generation: activeGen,
             allowRetry: true
         )
+        schedulePreloads(params: params)
     }
 
     private func startRequest(
@@ -212,6 +420,75 @@ final class NOAARadarLayer {
         task?.resume()
     }
 
+    private func schedulePreloadsForCurrentViewport() {
+        guard active, let map = mapView, let params = currentViewportParameters(on: map) else { return }
+        schedulePreloads(params: params)
+    }
+
+    private func schedulePreloads(params: (rect: MKMapRect, spec: ViewportSpec, endpoint: URL, layerID: String)) {
+        guard active, allStamps.count > 1 else { return }
+        let currentIndex = allStamps.firstIndex(of: stamp) ?? 0
+        var ordered: [String] = []
+        for offset in 1..<allStamps.count {
+            let candidate = allStamps[(currentIndex + offset) % allStamps.count]
+            ordered.append(candidate)
+        }
+        preloadQueue = ordered
+        pumpPreloads(params: params)
+    }
+
+    private func pumpPreloads(params: (rect: MKMapRect, spec: ViewportSpec, endpoint: URL, layerID: String)) {
+        guard active else { return }
+        let activePreloadGen = preloadGeneration
+        while inFlightPreloads.count < Self.maxConcurrentPreloads && !preloadQueue.isEmpty {
+            let candidateStamp = preloadQueue.removeFirst()
+            guard let url = NOAAGetMap.url(
+                endpoint: params.endpoint,
+                layer: params.layerID,
+                minX: params.spec.minX,
+                minY: params.spec.minY,
+                maxX: params.spec.maxX,
+                maxY: params.spec.maxY,
+                width: params.spec.width,
+                height: params.spec.height,
+                time: candidateStamp
+            ) else { continue }
+            let key = url.absoluteString
+            if pngCache[key] != nil || key == inFlightKey || inFlightPreloads[key] != nil {
+                continue
+            }
+            var request = URLRequest(url: url, timeoutInterval: 20)
+            request.cachePolicy = .returnCacheDataElseLoad
+            request.setValue(Secrets.nwsUserAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("image/png", forHTTPHeaderField: "Accept")
+            let preloadTask = session.dataTask(with: request) { [weak self] data, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                let cancelled = (error as? URLError)?.code == .cancelled
+                let png = data.flatMap(Self.pngData)
+                DispatchQueue.main.async {
+                    guard let self, self.active, activePreloadGen == self.preloadGeneration else { return }
+                    self.inFlightPreloads.removeValue(forKey: key)
+                    guard !cancelled else { return }
+                    if error == nil, (200...299).contains(status), let png {
+                        self.storeCache(key, data: png)
+                    }
+                    self.pumpPreloads(params: params)
+                }
+            }
+            inFlightPreloads[key] = preloadTask
+            preloadTask.resume()
+        }
+    }
+
+    private func cancelPreloads() {
+        preloadGeneration += 1
+        preloadQueue.removeAll()
+        for task in inFlightPreloads.values {
+            task.cancel()
+        }
+        inFlightPreloads.removeAll()
+    }
+
     private func apply(image: CGImage, rect: MKMapRect, on map: MKMapView) {
         let previous = overlay.boundingMapRect
         let sameRect = previous.size.width > 1
@@ -224,7 +501,8 @@ final class NOAARadarLayer {
         overlay.coordinate = MKMapPoint(x: rect.midX, y: rect.midY).coordinate
         let listed = map.overlays.contains { ($0 as AnyObject) === overlay }
         if listed && sameRect {
-            if let renderer = map.renderer(for: overlay) {
+            if let renderer = map.renderer(for: overlay) as? NOAAImageRenderer {
+                renderer.alpha = CGFloat(opacity)
                 renderer.setNeedsDisplay()
             }
             return
@@ -236,7 +514,7 @@ final class NOAARadarLayer {
     private func storeCache(_ key: String, data: Data) {
         if pngCache[key] == nil { cacheOrder.append(key) }
         pngCache[key] = data
-        while cacheOrder.count > 24 {
+        while cacheOrder.count > Self.maxCachedFrames {
             let oldest = cacheOrder.removeFirst()
             pngCache.removeValue(forKey: oldest)
         }
