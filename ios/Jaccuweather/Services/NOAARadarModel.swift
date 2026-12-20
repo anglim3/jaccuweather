@@ -322,6 +322,25 @@ enum NOAAGetMap {
         let joiner = base.contains("?") ? "&" : "?"
         return URL(string: base + joiner + query.joined(separator: "&"))
     }
+
+    static func clampedPixelSize(
+        boundsWidth: Double,
+        boundsHeight: Double,
+        scale: Double,
+        maxLongestEdge: Int = 800
+    ) -> (width: Int, height: Int) {
+        let screen = scale > 1 ? min(scale, 2) : 1
+        var width = Int((max(1, boundsWidth) * screen).rounded())
+        var height = Int((max(1, boundsHeight) * screen).rounded())
+        let cap = max(64, maxLongestEdge)
+        let longest = max(width, height, 1)
+        if longest > cap {
+            let factor = Double(cap) / Double(longest)
+            width = Int((Double(width) * factor).rounded())
+            height = Int((Double(height) * factor).rounded())
+        }
+        return (max(width, 64), max(height, 64))
+    }
 }
 
 enum NOAATime {
@@ -441,6 +460,30 @@ struct RadarBounds: Equatable, Sendable {
 
     var areaEstimate: Double {
         max(0, maxLat - minLat) * max(0, maxLon - minLon)
+    }
+
+    var latSpan: Double {
+        max(0, maxLat - minLat)
+    }
+
+    var lonSpan: Double {
+        max(0, maxLon - minLon)
+    }
+
+    func containsBounds(_ inner: RadarBounds, tolerance: Double = 1e-4) -> Bool {
+        guard inner.minLat >= minLat - tolerance && inner.maxLat <= maxLat + tolerance else {
+            return false
+        }
+        if inner.minLon >= minLon - tolerance && inner.maxLon <= maxLon + tolerance {
+            return true
+        }
+        if inner.minLon + 360.0 >= minLon - tolerance && inner.maxLon + 360.0 <= maxLon + tolerance {
+            return true
+        }
+        if inner.minLon - 360.0 >= minLon - tolerance && inner.maxLon - 360.0 <= maxLon + tolerance {
+            return true
+        }
+        return false
     }
 }
 
@@ -2255,6 +2298,73 @@ enum WeatherMapLayer: String, CaseIterable, Identifiable, Sendable {
         }
         return (0, 0, 0, 0)
     }
+
+    var colorLUT: WeatherColorLUT {
+        WeatherColorLUT.lut(for: self)
+    }
+}
+
+struct WeatherColorLUT: Sendable {
+    static let entryCount = 256
+
+    let minValue: Double
+    let maxValue: Double
+    let invSpan: Double
+    let rgbaBytes: [UInt8]
+
+    private static let cachedLUTs: [WeatherMapLayer: WeatherColorLUT] = {
+        var map: [WeatherMapLayer: WeatherColorLUT] = [:]
+        for layer in WeatherMapLayer.allCases {
+            map[layer] = WeatherColorLUT(layer: layer)
+        }
+        return map
+    }()
+
+    static func lut(for layer: WeatherMapLayer) -> WeatherColorLUT {
+        cachedLUTs[layer] ?? WeatherColorLUT(layer: layer)
+    }
+
+    init(layer: WeatherMapLayer) {
+        let stops = layer.colorStops
+        guard let first = stops.first, let last = stops.last else {
+            minValue = 0
+            maxValue = 1
+            invSpan = 0
+            rgbaBytes = [UInt8](repeating: 0, count: Self.entryCount * 4)
+            return
+        }
+        minValue = first.value
+        maxValue = last.value
+        let span = max(1e-9, last.value - first.value)
+        invSpan = Double(Self.entryCount - 1) / span
+        var bytes = [UInt8](repeating: 0, count: Self.entryCount * 4)
+        for i in 0..<Self.entryCount {
+            let value = first.value + (Double(i) / Double(Self.entryCount - 1)) * span
+            let rgba = layer.rgba(for: value)
+            let base = i * 4
+            bytes[base] = rgba.r
+            bytes[base + 1] = rgba.g
+            bytes[base + 2] = rgba.b
+            bytes[base + 3] = rgba.a
+        }
+        rgbaBytes = bytes
+    }
+
+    @inline(__always)
+    func index(for value: Double) -> Int {
+        guard value.isFinite else { return 0 }
+        if value <= minValue { return 0 }
+        if value >= maxValue { return Self.entryCount - 1 }
+        let idx = Int(((value - minValue) * invSpan).rounded())
+        return min(Self.entryCount - 1, max(0, idx))
+    }
+
+    @inline(__always)
+    func rgba(for value: Double) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        guard value.isFinite else { return (0, 0, 0, 0) }
+        let base = index(for: value) * 4
+        return (rgbaBytes[base], rgbaBytes[base + 1], rgbaBytes[base + 2], rgbaBytes[base + 3])
+    }
 }
 
 struct PointWeatherSample: Equatable, Sendable {
@@ -2332,7 +2442,34 @@ struct WeatherForecastGrid: Equatable, Sendable {
     let minLon: Double
     let maxLon: Double
     let hourTimestamps: [String]
+    let hourDates: [Date?]
     let hours: [HourSlice]
+
+    init(
+        rows: Int,
+        cols: Int,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        hourTimestamps: [String],
+        hourDates: [Date?]? = nil,
+        hours: [HourSlice]
+    ) {
+        self.rows = rows
+        self.cols = cols
+        self.minLat = minLat
+        self.maxLat = maxLat
+        self.minLon = minLon
+        self.maxLon = maxLon
+        self.hourTimestamps = hourTimestamps
+        self.hourDates = hourDates ?? hourTimestamps.map { Self.parseOpenMeteoGMTDate($0) }
+        self.hours = hours
+    }
+
+    var bounds: RadarBounds {
+        RadarBounds(minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon)
+    }
 
     private struct OpenMeteoForecastGridPoint: Decodable {
         struct Hourly: Decodable {
@@ -2590,11 +2727,11 @@ struct WeatherForecastGrid: Equatable, Sendable {
     }
 
     func nearestHourIndex(to date: Date) -> Int {
-        guard !hourTimestamps.isEmpty else { return 0 }
+        guard !hourDates.isEmpty else { return 0 }
         var bestIndex = 0
         var bestDelta = Double.greatestFiniteMagnitude
-        for (idx, stamp) in hourTimestamps.enumerated() {
-            guard let parsed = Self.parseOpenMeteoGMTDate(stamp) else { continue }
+        for (idx, parsed) in hourDates.enumerated() {
+            guard let parsed else { continue }
             let delta = abs(parsed.timeIntervalSince(date))
             if delta < bestDelta {
                 bestDelta = delta
@@ -2604,17 +2741,27 @@ struct WeatherForecastGrid: Equatable, Sendable {
         return bestIndex
     }
 
-    static func parseOpenMeteoGMTDate(_ stamp: String) -> Date? {
-        let trimmed = stamp.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime]
-        if let d = iso.date(from: trimmed) { return d }
+    private static let gmtDateLock = NSLock()
+    private static let gmtISOFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let gmtShortFormatter: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.timeZone = TimeZone(secondsFromGMT: 0)
         df.dateFormat = "yyyy-MM-dd'T'HH:mm"
-        return df.date(from: trimmed)
+        return df
+    }()
+
+    static func parseOpenMeteoGMTDate(_ stamp: String) -> Date? {
+        let trimmed = stamp.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        gmtDateLock.lock()
+        defer { gmtDateLock.unlock() }
+        if let d = gmtISOFormatter.date(from: trimmed) { return d }
+        return gmtShortFormatter.date(from: trimmed)
     }
 
     func isobars(forHour hourIndex: Int, stepHpa: Int = 4) -> IsobarContourSet {
@@ -2800,5 +2947,236 @@ struct WeatherForecastGrid: Equatable, Sendable {
             polylines.append(chain)
         }
         return polylines
+    }
+}
+
+final class SpatialGridCache<Value> {
+    struct Entry {
+        let id: String
+        let bounds: RadarBounds
+        let value: Value
+        let fetchedAt: Date
+    }
+
+    static var defaultOverscanPadding: Double { 0.55 }
+    static var defaultTTL: TimeInterval { 12 * 60 }
+    static var defaultMaxZoomRatio: Double { 3.8 }
+
+    private var entries: [Entry] = []
+    private var nextID = 1
+    private let maxEntries: Int
+    private let ttl: TimeInterval
+    private let maxZoomRatio: Double
+
+    init(
+        maxEntries: Int = 8,
+        ttl: TimeInterval = defaultTTL,
+        maxZoomRatio: Double = defaultMaxZoomRatio
+    ) {
+        self.maxEntries = max(1, maxEntries)
+        self.ttl = ttl
+        self.maxZoomRatio = maxZoomRatio
+    }
+
+    static func canReuse(
+        cachedBounds: RadarBounds,
+        fetchedAt: Date,
+        forViewport viewport: RadarBounds,
+        now: Date = Date(),
+        ttl: TimeInterval = defaultTTL,
+        maxZoomRatio: Double = defaultMaxZoomRatio
+    ) -> Bool {
+        guard now.timeIntervalSince(fetchedAt) <= ttl else { return false }
+        guard cachedBounds.containsBounds(viewport) else { return false }
+        let latRatio = cachedBounds.latSpan / max(WindGridField.minGridSpan, viewport.latSpan)
+        let lonRatio = cachedBounds.lonSpan / max(WindGridField.minGridSpan, viewport.lonSpan)
+        return latRatio <= maxZoomRatio && lonRatio <= maxZoomRatio
+    }
+
+    func lookup(forViewport viewport: RadarBounds, now: Date = Date()) -> Entry? {
+        entries.removeAll { now.timeIntervalSince($0.fetchedAt) > ttl }
+        var bestIndex: Int?
+        var bestArea = Double.greatestFiniteMagnitude
+        for (idx, entry) in entries.enumerated() {
+            guard Self.canReuse(
+                cachedBounds: entry.bounds,
+                fetchedAt: entry.fetchedAt,
+                forViewport: viewport,
+                now: now,
+                ttl: ttl,
+                maxZoomRatio: maxZoomRatio
+            ) else { continue }
+            let area = entry.bounds.areaEstimate
+            if area < bestArea {
+                bestArea = area
+                bestIndex = idx
+            }
+        }
+        guard let idx = bestIndex else { return nil }
+        let match = entries.remove(at: idx)
+        entries.append(match)
+        return match
+    }
+
+    @discardableResult
+    func store(bounds: RadarBounds, value: Value, fetchedAt: Date = Date()) -> Entry {
+        let id = "g\(nextID)"
+        nextID += 1
+        let entry = Entry(id: id, bounds: bounds, value: value, fetchedAt: fetchedAt)
+        entries.removeAll { $0.bounds == bounds }
+        entries.append(entry)
+        while entries.count > maxEntries {
+            entries.removeFirst()
+        }
+        return entry
+    }
+
+    func clear() {
+        entries.removeAll()
+    }
+}
+
+enum WeatherHeatmapPixelBuffer {
+    struct AxisSample: Sendable {
+        let i0: Int
+        let i1: Int
+        let t: Double
+    }
+
+    struct GridAxes: Sendable {
+        let width: Int
+        let height: Int
+        let rows: Int
+        let cols: Int
+        let rowSamples: [AxisSample]
+        let colSamples: [AxisSample]
+
+        init(grid: WeatherForecastGrid, width: Int, height: Int) {
+            self.width = width
+            self.height = height
+            self.rows = grid.rows
+            self.cols = grid.cols
+
+            let latSpan = max(1e-6, grid.maxLat - grid.minLat)
+            let lonSpan = max(1e-6, grid.maxLon - grid.minLon)
+            let epsgMaxY = WebMercator.forward(latitude: grid.maxLat, longitude: 0).y
+            let epsgMinY = WebMercator.forward(latitude: grid.minLat, longitude: 0).y
+            let epsgSpanY = epsgMinY - epsgMaxY
+            let radius = WebMercator.radius
+
+            var rSamples: [AxisSample] = []
+            rSamples.reserveCapacity(height)
+            for py in 0..<height {
+                let fracY = (Double(py) + 0.5) / Double(height)
+                let epsgY = epsgMaxY + fracY * epsgSpanY
+                let latRad = (2.0 * atan(exp(epsgY / radius))) - (.pi / 2.0)
+                let lat = min(grid.maxLat, max(grid.minLat, latRad * 180.0 / .pi))
+                let fy = min(Double(grid.rows - 1), max(0, ((lat - grid.minLat) / latSpan) * Double(grid.rows - 1)))
+                let r0 = min(grid.rows - 2, max(0, Int(floor(fy))))
+                rSamples.append(AxisSample(i0: r0, i1: r0 + 1, t: fy - Double(r0)))
+            }
+            self.rowSamples = rSamples
+
+            var cSamples: [AxisSample] = []
+            cSamples.reserveCapacity(width)
+            for px in 0..<width {
+                let fracX = (Double(px) + 0.5) / Double(width)
+                let lon = grid.minLon + fracX * lonSpan
+                let fx = min(Double(grid.cols - 1), max(0, ((lon - grid.minLon) / lonSpan) * Double(grid.cols - 1)))
+                let c0 = min(grid.cols - 2, max(0, Int(floor(fx))))
+                cSamples.append(AxisSample(i0: c0, i1: c0 + 1, t: fx - Double(c0)))
+            }
+            self.colSamples = cSamples
+        }
+    }
+
+    static func renderRGBA(
+        grid: WeatherForecastGrid,
+        layer: WeatherMapLayer,
+        hourIndex: Int,
+        width: Int,
+        height: Int,
+        axes precomputedAxes: GridAxes? = nil
+    ) -> Data? {
+        guard layer != .none,
+              grid.rows >= 2,
+              grid.cols >= 2,
+              grid.hours.indices.contains(hourIndex),
+              let values = grid.hours[hourIndex].values(for: layer),
+              values.count == grid.rows * grid.cols,
+              width > 1,
+              height > 1 else {
+            return nil
+        }
+
+        let axes: GridAxes
+        if let precomputedAxes,
+           precomputedAxes.width == width,
+           precomputedAxes.height == height,
+           precomputedAxes.rows == grid.rows,
+           precomputedAxes.cols == grid.cols {
+            axes = precomputedAxes
+        } else {
+            axes = GridAxes(grid: grid, width: width, height: height)
+        }
+
+        let lut = layer.colorLUT
+        let minVal = lut.minValue
+        let maxVal = lut.maxValue
+        let invSpan = lut.invSpan
+        let maxLutIndex = WeatherColorLUT.entryCount - 1
+        let cols = grid.cols
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+
+        pixels.withUnsafeMutableBufferPointer { outBuf in
+            lut.rgbaBytes.withUnsafeBufferPointer { lutBuf in
+                values.withUnsafeBufferPointer { valBuf in
+                    let outPtr = outBuf.baseAddress!
+                    let lutPtr = lutBuf.baseAddress!
+                    let valPtr = valBuf.baseAddress!
+                    var outIdx = 0
+
+                    for py in 0..<height {
+                        let rSample = axes.rowSamples[py]
+                        let rowOffset0 = rSample.i0 * cols
+                        let rowOffset1 = rSample.i1 * cols
+                        let ty = rSample.t
+
+                        for px in 0..<width {
+                            let cSample = axes.colSamples[px]
+                            let c0 = cSample.i0
+                            let c1 = cSample.i1
+                            let tx = cSample.t
+
+                            let v00 = valPtr[rowOffset0 + c0]
+                            let v01 = valPtr[rowOffset0 + c1]
+                            let v10 = valPtr[rowOffset1 + c0]
+                            let v11 = valPtr[rowOffset1 + c1]
+                            let top = v00 + (v01 - v00) * tx
+                            let bottom = v10 + (v11 - v10) * tx
+                            let interpolated = top + (bottom - top) * ty
+
+                            let lutIdx: Int
+                            if !interpolated.isFinite || interpolated <= minVal {
+                                lutIdx = 0
+                            } else if interpolated >= maxVal {
+                                lutIdx = maxLutIndex
+                            } else {
+                                let raw = Int((interpolated - minVal) * invSpan + 0.5)
+                                lutIdx = raw > maxLutIndex ? maxLutIndex : (raw < 0 ? 0 : raw)
+                            }
+                            let lutBase = lutIdx * 4
+                            outPtr[outIdx] = lutPtr[lutBase]
+                            outPtr[outIdx + 1] = lutPtr[lutBase + 1]
+                            outPtr[outIdx + 2] = lutPtr[lutBase + 2]
+                            outPtr[outIdx + 3] = lutPtr[lutBase + 3]
+                            outIdx += 4
+                        }
+                    }
+                }
+            }
+        }
+
+        return Data(pixels)
     }
 }
