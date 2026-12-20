@@ -1009,6 +1009,12 @@ final class WeatherViewModel {
     private func publishSnow(from days: [DayRow], latitude: Double, longitude: Double, serial: Int) {
         snowTask?.cancel()
         snowTask = nil
+        #if DEBUG
+        if LaunchArgs.demoSnow {
+            weeklySnow = Self.demoSnowSummary()
+            return
+        }
+        #endif
         let periods = WeeklySnowTotals.periods(days: days.prefix(14).map { (date: $0.date, snowfall: $0.snowSum) })
         guard !periods.isEmpty else {
             weeklySnow = nil
@@ -1023,6 +1029,28 @@ final class WeatherViewModel {
             weeklySnow?.nwsInches = inches
         }
     }
+
+    #if DEBUG
+    private static func demoSnowSummary() -> WeeklySnowSummary {
+        let calendar = Calendar(identifier: .gregorian)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.calendar = calendar
+        formatter.dateFormat = "yyyy-MM-dd"
+        let today = calendar.startOfDay(for: Date())
+        let sampleOffsets: [(Int, Double)] = [
+            (1, 1.4),
+            (2, 4.2),
+            (3, 0.8),
+            (6, 2.6),
+        ]
+        let days = sampleOffsets.compactMap { offset, inches -> (date: String, snowfall: Double)? in
+            guard let date = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
+            return (date: formatter.string(from: date), snowfall: inches)
+        }
+        return WeeklySnowSummary(periods: WeeklySnowTotals.periods(days: days), nwsInches: 5.6)
+    }
+    #endif
 
     private func apply(_ derived: DerivedForecast, bundle: WeatherBundle, source: CurrentSource) {
         hidingStalePlace = false

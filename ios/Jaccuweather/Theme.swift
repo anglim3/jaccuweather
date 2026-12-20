@@ -675,12 +675,7 @@ struct OpenMeteoCreditLine: View {
                     .font(.caption.weight(.semibold))
                     .underline()
             }
-            if model.ensembleAvailable {
-                Text("Ensemble values are averaged for display.")
-                    .font(.caption2)
-                    .foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
+            if !model.ensembleAvailable {
                 Text("Ensemble forecast is temporarily unavailable.")
                     .font(.caption2)
                     .foregroundStyle(theme.muted)

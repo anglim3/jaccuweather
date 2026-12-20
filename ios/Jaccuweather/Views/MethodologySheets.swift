@@ -189,9 +189,6 @@ struct MoonSheet: View {
                 LabeledContent("Illumination", value: moon.illumination)
                 LabeledContent("Next full", value: moon.nextFull)
                 LabeledContent("Next new", value: moon.nextNew)
-                Text("Times use the location timezone offset from Open-Meteo (utc_offset_seconds), matching SunCalc + formatInstantInLocation on the website.")
-                    .font(.caption)
-                    .foregroundStyle(theme.muted)
                 Spacer()
             }
             .padding(24)

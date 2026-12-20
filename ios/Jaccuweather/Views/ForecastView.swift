@@ -1144,7 +1144,7 @@ private struct HourlyStrip: View, Equatable {
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, ForecastStripSync.sideInset(viewport: viewport, chip: tileWidth))
+                .padding(.horizontal, ForecastLayout.spacingXS)
                 .padding(.vertical, ForecastLayout.spacingXXS)
             }
             .scrollPosition(id: $centeredID, anchor: .center)
@@ -1737,10 +1737,11 @@ private struct ForecastAxisStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .chartPlotStyle { $0.background(.clear) }
+            .chartXScale(range: .plotDimension(startPadding: 8, endPadding: 12))
             .chartXAxis {
                 AxisMarks(values: .stride(by: hourly ? .hour : .day, count: hourly ? 6 : 2, calendar: ForecastDates.calendar)) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: ForecastLayout.chartGridWidth, dash: ForecastLayout.chartGridDash)).foregroundStyle(theme.grid)
-                    AxisValueLabel(centered: true) {
+                    AxisValueLabel(centered: false, anchor: .top, collisionResolution: .greedy) {
                         if let date = value.as(Date.self) {
                             Text(ForecastDates.axisLabel(date, hourly: hourly))
                                 .font(ForecastType.axis)
@@ -1750,6 +1751,7 @@ private struct ForecastAxisStyle: ViewModifier {
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.75)
                                 .frame(height: ForecastLayout.xAxisLabelHeight, alignment: .top)
+                                .padding(.top, 4)
                         }
                     }
                 }
@@ -1765,6 +1767,7 @@ private struct ForecastAxisStyle: ViewModifier {
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .frame(width: ForecastLayout.yAxisValueWidth, alignment: .trailing)
+                            .padding(.trailing, 4)
                     }
                 }
             }
