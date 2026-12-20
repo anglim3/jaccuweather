@@ -794,3 +794,514 @@ final class NOAARadarLayer {
         UIImage(data: data)?.cgImage
     }
 }
+
+final class WindStreamlineOverlayView: UIView {
+    private final class DisplayLinkProxy {
+        weak var target: WindStreamlineOverlayView?
+
+        init(target: WindStreamlineOverlayView) {
+            self.target = target
+        }
+
+        @objc func step(_ link: CADisplayLink) {
+            target?.advanceFrame(timestamp: link.timestamp)
+        }
+    }
+
+    private struct Particle {
+        var lat: Double
+        var lon: Double
+        var trail: [GeoCoordinate]
+        var age: Double
+        var maxAge: Double
+        var speedMph: Double
+    }
+
+    private enum SpeedBucket: Int, CaseIterable {
+        case calm = 0
+        case light = 1
+        case moderate = 2
+        case strong = 3
+        case severe = 4
+
+        static func bucket(for speedMph: Double) -> SpeedBucket {
+            if speedMph < 8 { return .calm }
+            if speedMph < 16 { return .light }
+            if speedMph < 25 { return .moderate }
+            if speedMph < 38 { return .strong }
+            return .severe
+        }
+
+        var color: UIColor {
+            switch self {
+            case .calm:
+                return UIColor(red: 224 / 255, green: 242 / 255, blue: 254 / 255, alpha: 1)
+            case .light:
+                return UIColor(red: 56 / 255, green: 189 / 255, blue: 248 / 255, alpha: 1)
+            case .moderate:
+                return UIColor(red: 251 / 255, green: 191 / 255, blue: 36 / 255, alpha: 1)
+            case .strong:
+                return UIColor(red: 249 / 255, green: 115 / 255, blue: 22 / 255, alpha: 1)
+            case .severe:
+                return UIColor(red: 239 / 255, green: 68 / 255, blue: 68 / 255, alpha: 1)
+            }
+        }
+    }
+
+    private static let particleCount = 220
+    private static let maxTrailPoints = 12
+
+    weak var mapView: MKMapView?
+
+    private var grid: WindGridField?
+    private var particles: [Particle] = []
+    private var displayLink: CADisplayLink?
+    private var lastFrameTimestamp: CFTimeInterval = 0
+    private var isWindEnabled = false
+    private var isTabActive = false
+    private var isAppForeground = true
+    private var isInteracting = false
+    private var overlayOpacity: Double = 0.85
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+        alpha = CGFloat(overlayOpacity)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillResignActive),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        stopDisplayLink()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateDisplayLinkState()
+    }
+
+    func configure(enabled: Bool, active: Bool, opacity: Double, map: MKMapView) {
+        mapView = map
+        let wasEnabled = isWindEnabled
+        isWindEnabled = enabled
+        isTabActive = active
+        overlayOpacity = opacity
+
+        if !isInteracting {
+            alpha = CGFloat(opacity)
+        }
+        if !enabled && wasEnabled {
+            grid = nil
+            particles.removeAll()
+            setNeedsDisplay()
+        }
+        updateDisplayLinkState()
+    }
+
+    func setGrid(_ newGrid: WindGridField?) {
+        grid = newGrid
+        guard newGrid != nil else {
+            particles.removeAll()
+            setNeedsDisplay()
+            return
+        }
+        if particles.isEmpty {
+            seedParticles(warmStart: true)
+        } else {
+            reprojectAfterViewportChange()
+        }
+        setNeedsDisplay()
+    }
+
+    func setInteracting(_ interacting: Bool) {
+        guard isInteracting != interacting else { return }
+        isInteracting = interacting
+        let targetAlpha = interacting ? CGFloat(overlayOpacity * 0.22) : CGFloat(overlayOpacity)
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.alpha = targetAlpha
+        }
+        if !interacting {
+            reprojectAfterViewportChange()
+        }
+    }
+
+    @objc private func handleWillResignActive() {
+        isAppForeground = false
+        updateDisplayLinkState()
+    }
+
+    @objc private func handleDidBecomeActive() {
+        isAppForeground = true
+        lastFrameTimestamp = 0
+        updateDisplayLinkState()
+    }
+
+    private var shouldAnimate: Bool {
+        isWindEnabled && isTabActive && isAppForeground && window != nil
+    }
+
+    private func updateDisplayLinkState() {
+        if shouldAnimate {
+            startDisplayLink()
+        } else {
+            stopDisplayLink()
+        }
+    }
+
+    private func startDisplayLink() {
+        guard displayLink == nil else { return }
+        lastFrameTimestamp = 0
+        let proxy = DisplayLinkProxy(target: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.step(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastFrameTimestamp = 0
+    }
+
+    private func currentVisibleSpan() -> (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)? {
+        guard let mapView, bounds.width > 2, bounds.height > 2 else { return nil }
+        let region = mapView.region
+        let latDelta = max(0.02, min(170.0, region.span.latitudeDelta))
+        let lonDelta = max(0.02, min(359.0, region.span.longitudeDelta))
+        let minLat = max(WindGridField.minAllowedLatitude, region.center.latitude - latDelta * 0.5)
+        let maxLat = min(WindGridField.maxAllowedLatitude, region.center.latitude + latDelta * 0.5)
+        let minLon = region.center.longitude - lonDelta * 0.5
+        let maxLon = region.center.longitude + lonDelta * 0.5
+        guard maxLat > minLat, maxLon > minLon else { return nil }
+        return (minLat, maxLat, minLon, maxLon)
+    }
+
+    private func seedParticles(warmStart: Bool) {
+        guard let span = currentVisibleSpan(), let grid else { return }
+        particles = (0..<Self.particleCount).map { _ in
+            makeParticle(in: span, randomAge: true)
+        }
+        if warmStart {
+            for _ in 0..<6 {
+                stepParticles(dt: 0.04, span: span, grid: grid)
+            }
+        }
+    }
+
+    private func reprojectAfterViewportChange() {
+        guard let span = currentVisibleSpan(), grid != nil else { return }
+        if particles.isEmpty {
+            seedParticles(warmStart: true)
+            return
+        }
+        for i in particles.indices {
+            let p = particles[i]
+            if !isCoordinate(p.lat, p.lon, inside: span) {
+                particles[i] = makeParticle(in: span, randomAge: true)
+            }
+        }
+        setNeedsDisplay()
+    }
+
+    private func makeParticle(
+        in span: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double),
+        randomAge: Bool
+    ) -> Particle {
+        let lat = Double.random(in: span.minLat...span.maxLat)
+        let lon = Double.random(in: span.minLon...span.maxLon)
+        let maxAge = Double.random(in: 1.5...2.8)
+        let age = randomAge ? Double.random(in: 0..<(maxAge * 0.75)) : 0
+        let speed = grid?.sample(lat: lat, lon: lon)?.speedMph ?? 0
+        let coord = GeoCoordinate(latitude: lat, longitude: lon)
+        return Particle(
+            lat: lat,
+            lon: lon,
+            trail: [coord],
+            age: age,
+            maxAge: maxAge,
+            speedMph: speed
+        )
+    }
+
+    private func isCoordinate(
+        _ lat: Double,
+        _ lon: Double,
+        inside span: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)
+    ) -> Bool {
+        guard lat >= span.minLat && lat <= span.maxLat else { return false }
+        if lon >= span.minLon && lon <= span.maxLon { return true }
+        if lon + 360.0 >= span.minLon && lon + 360.0 <= span.maxLon { return true }
+        if lon - 360.0 >= span.minLon && lon - 360.0 <= span.maxLon { return true }
+        return false
+    }
+
+    private func advanceFrame(timestamp: CFTimeInterval) {
+        guard shouldAnimate, !isInteracting, let grid, let span = currentVisibleSpan() else {
+            lastFrameTimestamp = timestamp
+            return
+        }
+        if lastFrameTimestamp == 0 {
+            lastFrameTimestamp = timestamp
+            return
+        }
+        let dt = min(0.05, max(0.001, timestamp - lastFrameTimestamp))
+        lastFrameTimestamp = timestamp
+        if particles.isEmpty {
+            seedParticles(warmStart: true)
+        } else {
+            stepParticles(dt: dt, span: span, grid: grid)
+        }
+        setNeedsDisplay()
+    }
+
+    private func stepParticles(
+        dt: Double,
+        span: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double),
+        grid: WindGridField
+    ) {
+        let latSpan = max(0.02, span.maxLat - span.minLat)
+        let rate = (latSpan / 145.0) * dt
+        for i in particles.indices {
+            var p = particles[i]
+            p.age += dt
+            if p.age >= p.maxAge {
+                particles[i] = makeParticle(in: span, randomAge: false)
+                continue
+            }
+            guard let vector = grid.sample(lat: p.lat, lon: p.lon), vector.speedMph >= 0.15 else {
+                particles[i] = makeParticle(in: span, randomAge: false)
+                continue
+            }
+            let cosLat = max(0.20, cos(p.lat * .pi / 180.0))
+            let nextLat = p.lat + vector.v * rate
+            let nextLon = p.lon + (vector.u * rate / cosLat)
+            if !isCoordinate(nextLat, nextLon, inside: span)
+                || nextLat < WindGridField.minAllowedLatitude
+                || nextLat > WindGridField.maxAllowedLatitude {
+                particles[i] = makeParticle(in: span, randomAge: false)
+                continue
+            }
+            p.lat = nextLat
+            p.lon = nextLon
+            p.speedMph = vector.speedMph
+            p.trail.append(GeoCoordinate(latitude: nextLat, longitude: nextLon))
+            if p.trail.count > Self.maxTrailPoints {
+                p.trail.removeFirst(p.trail.count - Self.maxTrailPoints)
+            }
+            particles[i] = p
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard isWindEnabled, !particles.isEmpty, let mapView, let context = UIGraphicsGetCurrentContext() else {
+            return
+        }
+        let visibleRect = mapView.visibleMapRect
+        guard visibleRect.size.width > 1, visibleRect.size.height > 1,
+              bounds.width > 2, bounds.height > 2 else {
+            return
+        }
+        let worldWidth = MKMapSize.world.width
+        let scaleX = bounds.width / visibleRect.size.width
+        let scaleY = bounds.height / visibleRect.size.height
+
+        func screenPoint(for coord: GeoCoordinate) -> CGPoint {
+            let normalizedLon = NOAAMosaic.normalizeLongitude(coord.longitude)
+            let mp = MKMapPoint(CLLocationCoordinate2D(latitude: coord.latitude, longitude: normalizedLon))
+            var mapX = mp.x
+            if mapX < visibleRect.origin.x - worldWidth * 0.5 {
+                mapX += worldWidth
+            } else if mapX > visibleRect.maxX + worldWidth * 0.5 {
+                mapX -= worldWidth
+            }
+            return CGPoint(
+                x: (mapX - visibleRect.origin.x) * scaleX,
+                y: (mp.y - visibleRect.origin.y) * scaleY
+            )
+        }
+
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        let tierWidths: [CGFloat] = [1.05, 1.45, 1.9]
+        let tierAlphas: [CGFloat] = [0.22, 0.55, 0.94]
+
+        for particle in particles where particle.trail.count >= 2 {
+            let lifeProgress = particle.age / max(0.01, particle.maxAge)
+            let fadeIn = min(1.0, particle.age / 0.25)
+            let fadeOut = min(1.0, max(0.0, (1.0 - lifeProgress) / 0.25))
+            let lifeAlpha = CGFloat(min(fadeIn, fadeOut))
+            if lifeAlpha <= 0.02 { continue }
+
+            let baseColor = SpeedBucket.bucket(for: particle.speedMph).color
+            let points = particle.trail.map(screenPoint(for:))
+            let segCount = points.count - 1
+            for s in 0..<segCount {
+                let p0 = points[s]
+                let p1 = points[s + 1]
+                let dx = p1.x - p0.x
+                let dy = p1.y - p0.y
+                if (dx * dx + dy * dy) > bounds.width * bounds.width * 0.25 { continue }
+
+                let t = Double(s + 1) / Double(segCount)
+                let tier = t < 0.34 ? 0 : (t < 0.70 ? 1 : 2)
+                context.setStrokeColor(baseColor.withAlphaComponent(tierAlphas[tier] * lifeAlpha).cgColor)
+                context.setLineWidth(tierWidths[tier])
+                context.beginPath()
+                context.move(to: p0)
+                context.addLine(to: p1)
+                context.strokePath()
+            }
+        }
+    }
+}
+
+final class WindStreamlineController {
+    private let session: URLSession
+    private var activeTask: URLSessionDataTask?
+    private var debounceWork: DispatchWorkItem?
+    private var lastFetchKey = ""
+    private var enabled = false
+    private var active = false
+
+    init() {
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 15
+        session = URLSession(configuration: config)
+    }
+
+    deinit {
+        debounceWork?.cancel()
+        activeTask?.cancel()
+    }
+
+    func sync(
+        enabled: Bool,
+        active: Bool,
+        opacity: Double,
+        map: MKMapView,
+        overlayView: WindStreamlineOverlayView
+    ) {
+        let becameActive = enabled && active && (!self.enabled || !self.active)
+        self.enabled = enabled
+        self.active = active
+
+        overlayView.configure(enabled: enabled, active: active, opacity: opacity, map: map)
+
+        guard enabled && active else {
+            debounceWork?.cancel()
+            debounceWork = nil
+            activeTask?.cancel()
+            activeTask = nil
+            if !enabled {
+                lastFetchKey = ""
+            }
+            return
+        }
+
+        if becameActive || lastFetchKey.isEmpty {
+            fetchNow(map: map, overlayView: overlayView)
+        }
+    }
+
+    func regionWillChange(overlayView: WindStreamlineOverlayView) {
+        debounceWork?.cancel()
+        debounceWork = nil
+        guard enabled && active else { return }
+        overlayView.setInteracting(true)
+    }
+
+    func regionDidChange(map: MKMapView, overlayView: WindStreamlineOverlayView) {
+        guard enabled && active else { return }
+        overlayView.setInteracting(false)
+        debounceWork?.cancel()
+        if lastFetchKey.isEmpty {
+            fetchNow(map: map, overlayView: overlayView)
+            return
+        }
+        let work = DispatchWorkItem { [weak self, weak map, weak overlayView] in
+            guard let self, let map, let overlayView else { return }
+            self.fetchNow(map: map, overlayView: overlayView)
+        }
+        debounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
+    private func fetchNow(map: MKMapView, overlayView: WindStreamlineOverlayView) {
+        guard enabled && active, map.bounds.width > 2, map.bounds.height > 2 else { return }
+        let region = map.region
+        let bounds = WindGridField.viewportGridBounds(
+            centerLat: region.center.latitude,
+            centerLon: region.center.longitude,
+            latDelta: region.span.latitudeDelta,
+            lonDelta: region.span.longitudeDelta,
+            paddingFraction: 0.10
+        )
+        let key = String(
+            format: "%.2f,%.2f,%.2f,%.2f",
+            bounds.minLat,
+            bounds.maxLat,
+            bounds.minLon,
+            bounds.maxLon
+        )
+        if key == lastFetchKey { return }
+
+        guard let url = WindGridField.buildGridURL(
+            minLat: bounds.minLat,
+            maxLat: bounds.maxLat,
+            minLon: bounds.minLon,
+            maxLon: bounds.maxLon,
+            rows: WindGridField.defaultRows,
+            cols: WindGridField.defaultCols
+        ) else { return }
+
+        activeTask?.cancel()
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue(Secrets.nwsUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let task = session.dataTask(with: request) { [weak self, weak overlayView] data, response, error in
+            let cancelled = (error as? URLError)?.code == .cancelled
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            guard !cancelled, error == nil, (200...299).contains(status), let data else { return }
+            guard let field = try? WindGridField.parseOpenMeteoGrid(
+                data: data,
+                minLat: bounds.minLat,
+                maxLat: bounds.maxLat,
+                minLon: bounds.minLon,
+                maxLon: bounds.maxLon,
+                rows: WindGridField.defaultRows,
+                cols: WindGridField.defaultCols
+            ) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.enabled, self.active else { return }
+                self.lastFetchKey = key
+                overlayView?.setGrid(field)
+            }
+        }
+        activeTask = task
+        task.resume()
+    }
+}
