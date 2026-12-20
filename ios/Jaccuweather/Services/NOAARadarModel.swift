@@ -71,36 +71,202 @@ enum NOAARadarProduct: String, CaseIterable, Identifiable, Sendable {
 
 enum SatelliteCloudLayer: String, CaseIterable, Identifiable, Sendable {
     case off = "Off"
-    case infrared = "Infrared"
+    case geoColor = "True Color"
     case visible = "Visible"
+    case infrared = "Infrared"
 
     var id: String { rawValue }
 
     var shortLabel: String {
         switch self {
         case .off: return "Off"
-        case .infrared: return "GOES IR"
+        case .geoColor: return "GOES Color"
         case .visible: return "GOES Vis"
+        case .infrared: return "GOES IR"
         }
     }
 
     var subtitle: String {
         switch self {
         case .off: return "Hidden"
-        case .infrared: return "Day & night (4 km)"
-        case .visible: return "Daytime (1 km)"
+        case .geoColor: return "Sunlit clouds & night IR"
+        case .visible: return "Daytime (0.5 km)"
+        case .infrared: return "Day & night (2 km)"
+        }
+    }
+
+    var maximumZoom: Int {
+        switch self {
+        case .off: return 0
+        case .geoColor: return 7
+        case .visible, .infrared: return 10
         }
     }
 
     var tileURLTemplate: String? {
+        tileURLTemplate(longitude: -75, time: "default")
+    }
+
+    func gibsLayerID(longitude: Double) -> String? {
+        guard self == .geoColor else { return nil }
+        return longitude >= -105 ? "GOES-East_ABI_GeoColor" : "GOES-West_ABI_GeoColor"
+    }
+
+    func tileURLTemplate(longitude: Double, time: String) -> String? {
         switch self {
         case .off:
             return nil
-        case .infrared:
-            return "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes-ir-4km-900913/{z}/{x}/{y}.png"
+        case .geoColor:
+            let layer = gibsLayerID(longitude: longitude) ?? "GOES-East_ABI_GeoColor"
+            let stamp = time.isEmpty ? "default" : time
+            return "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/\(layer)/default/\(stamp)/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png"
         case .visible:
-            return "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes-vis-1km-900913/{z}/{x}/{y}.png"
+            return "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes_east_conus_ch02/{z}/{x}/{y}.png"
+        case .infrared:
+            return "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes_east_conus_ch13/{z}/{x}/{y}.png"
         }
+    }
+}
+
+enum GIBSSatelliteCatalog {
+    struct Frame: Equatable, Sendable {
+        let stamp: String
+        let time: Date
+    }
+
+    private static let maxFramesPerInterval = 64
+    private static let isoSeconds: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    static func domainURL(layer: String, start: Date, end: Date) -> URL? {
+        let startISO = isoSeconds.string(from: start)
+        let endISO = isoSeconds.string(from: end)
+        return URL(string: "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/1.0.0/\(layer)/default/GoogleMapsCompatible_Level7/all/\(startISO)--\(endISO).xml")
+    }
+
+    static func parseDurationSeconds(_ iso: String) -> TimeInterval? {
+        guard iso.hasPrefix("PT") || iso.hasPrefix("P") else { return nil }
+        var body = iso.dropFirst()
+        if body.hasPrefix("T") {
+            body = body.dropFirst()
+        } else if body.contains("T") {
+            body = body.split(separator: "T", maxSplits: 1).last ?? Substring()
+        }
+        var total: TimeInterval = 0
+        var numberBuffer = ""
+        for ch in body {
+            if ch.isNumber || ch == "." {
+                numberBuffer.append(ch)
+            } else if let value = Double(numberBuffer) {
+                switch ch {
+                case "H": total += value * 3600
+                case "M": total += value * 60
+                case "S": total += value
+                default: return nil
+                }
+                numberBuffer = ""
+            } else {
+                return nil
+            }
+        }
+        return total > 0 ? total : nil
+    }
+
+    static func parseDomainFrames(in xml: String) -> [Frame] {
+        guard let startTag = xml.range(of: "<Domain>"),
+              let endTag = xml[startTag.upperBound...].range(of: "</Domain>") else {
+            return []
+        }
+        let content = xml[startTag.upperBound..<endTag.lowerBound]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { return [] }
+
+        var byStamp: [String: Frame] = [:]
+        for entry in content.split(separator: ",") {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = trimmed.split(separator: "/").map(String.init)
+            if parts.count == 1, let date = NOAATime.date(from: parts[0]) {
+                let stamp = isoSeconds.string(from: date)
+                byStamp[stamp] = Frame(stamp: stamp, time: date)
+            } else if parts.count >= 2,
+                      let startDate = NOAATime.date(from: parts[0]),
+                      let endDate = NOAATime.date(from: parts[1]) {
+                let step = parts.count >= 3 ? (parseDurationSeconds(parts[2]) ?? 600) : 600
+                var current = startDate
+                var emitted = 0
+                while current <= endDate && emitted < maxFramesPerInterval {
+                    let stamp = isoSeconds.string(from: current)
+                    byStamp[stamp] = Frame(stamp: stamp, time: current)
+                    current = current.addingTimeInterval(step)
+                    emitted += 1
+                }
+            }
+        }
+        return byStamp.values.sorted { $0.time < $1.time }
+    }
+
+    static func nearestFrame(to target: Date, in frames: [Frame]) -> Frame? {
+        guard !frames.isEmpty else { return nil }
+        return frames.min { lhs, rhs in
+            abs(lhs.time.timeIntervalSince(target)) < abs(rhs.time.timeIntervalSince(target))
+        }
+    }
+
+    static func loadFrames(longitude: Double, now: Date = Date(), userAgent: String) async -> [Frame] {
+        guard let layer = SatelliteCloudLayer.geoColor.gibsLayerID(longitude: longitude),
+              let url = domainURL(layer: layer, start: now.addingTimeInterval(-3 * 3600), end: now) else {
+            return [Frame(stamp: "default", time: now)]
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let xml = String(data: data, encoding: .utf8) else {
+                return [Frame(stamp: "default", time: now)]
+            }
+            let parsed = parseDomainFrames(in: xml)
+            return parsed.isEmpty ? [Frame(stamp: "default", time: now)] : parsed
+        } catch {
+            return [Frame(stamp: "default", time: now)]
+        }
+    }
+}
+
+enum CloudSunGeometry {
+    /// Unit vector pointing toward the sun in Web Mercator tile pixel space (+x east, +y south).
+    static func sunVector(latitude: Double, longitude: Double, date: Date = Date()) -> (dx: Double, dy: Double) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let dayOfYear = calendar.ordinality(of: .day, in: .year, for: date) ?? 172
+        let hour = calendar.component(.hour, from: date)
+        let minute = calendar.component(.minute, from: date)
+        let second = calendar.component(.second, from: date)
+        let utcHours = Double(hour) + Double(minute) / 60.0 + Double(second) / 3600.0
+
+        let declRad = (23.44 * sin(2.0 * .pi * Double(dayOfYear - 81) / 365.0)) * .pi / 180.0
+        let latRad = latitude * .pi / 180.0
+        let solarHours = utcHours + longitude / 15.0
+        let hourAngleRad = (solarHours - 12.0) * 15.0 * .pi / 180.0
+
+        let sinAlt = sin(latRad) * sin(declRad) + cos(latRad) * cos(declRad) * cos(hourAngleRad)
+        guard sinAlt > 0.05 else {
+            return (-0.68, -0.73)
+        }
+
+        let east = -sin(hourAngleRad) * cos(declRad)
+        let north = sin(declRad) * cos(latRad) - cos(declRad) * sin(latRad) * cos(hourAngleRad)
+        let dx = east
+        let dy = -north
+        let mag = hypot(dx, dy)
+        guard mag > 0.01 else {
+            return (-0.68, -0.73)
+        }
+        return (dx / mag, dy / mag)
     }
 }
 
@@ -406,6 +572,14 @@ enum NOAARadarCatalog {
 
     static var isDemoVentuskyLaunch: Bool {
         ProcessInfo.processInfo.arguments.contains("-demoVentusky")
+    }
+
+    static var isDemoCloudsLaunch: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-demoClouds")
+        #else
+        return false
+        #endif
     }
 
     static func load(mosaic: NOAAMosaic, userAgent: String) async throws -> [Frame] {

@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import ImageIO
 import MapKit
@@ -41,23 +42,262 @@ final class NOAAImageRenderer: MKOverlayRenderer {
     }
 }
 
+enum CloudTileProcessor {
+    private static let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private static let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+    private static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double {
+        min(hi, max(lo, v))
+    }
+
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    static func process(
+        data: Data,
+        mode: SatelliteCloudLayer,
+        sunVector: (dx: Double, dy: Double)
+    ) -> Data? {
+        guard mode != .off,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+
+        let width = cgImage.width
+        let height = cgImage.height
+        let count = width * height
+        guard width >= 4, height >= 4, count <= 1024 * 1024 else {
+            return nil
+        }
+
+        let bytesPerRow = width * 4
+        var input = [UInt8](repeating: 0, count: bytesPerRow * height)
+        guard let decodeCtx = CGContext(
+            data: &input,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        decodeCtx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var rawAlpha = [Double](repeating: 0, count: count)
+        var cloudR = [Double](repeating: 0, count: count)
+        var cloudG = [Double](repeating: 0, count: count)
+        var cloudB = [Double](repeating: 0, count: count)
+        var cloudH = [Double](repeating: 0, count: count)
+
+        for i in 0..<count {
+            let p = i * 4
+            let srcA = Double(input[p + 3]) / 255.0
+            if srcA <= 0.004 { continue }
+
+            let invA = 1.0 / srcA
+            let r = clamp((Double(input[p]) / 255.0) * invA, 0.0, 1.0)
+            let g = clamp((Double(input[p + 1]) / 255.0) * invA, 0.0, 1.0)
+            let b = clamp((Double(input[p + 2]) / 255.0) * invA, 0.0, 1.0)
+
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+            let alpha: Double
+            if mode == .geoColor {
+                let cmax = max(r, max(g, b))
+                let cmin = min(r, min(g, b))
+                let sat = cmax > 0.001 ? (cmax - cmin) / cmax : 0.0
+                let base = smoothstep(0.20, 0.58, lum)
+                let chroma = smoothstep(0.22, 0.72, sat)
+                let brightBoost = smoothstep(0.68, 0.92, lum)
+                let suppress = 1.0 - 0.78 * chroma * (1.0 - 0.5 * brightBoost)
+                let keyed = clamp(base * suppress, 0.0, 1.0) * srcA
+                alpha = keyed < 0.03 ? 0.0 : keyed
+
+                let crisp = smoothstep(0.24, 0.95, lum)
+                let lift = 0.16 * crisp
+                let neutral = 0.55 * crisp
+                cloudR[i] = clamp(r + (lum - r) * neutral + lift, 0.0, 1.0)
+                cloudG[i] = clamp(g + (lum - g) * neutral + lift, 0.0, 1.0)
+                cloudB[i] = clamp(b + (lum - b) * neutral + lift * 1.02, 0.0, 1.0)
+            } else {
+                let keyed = smoothstep(0.20, 0.68, lum) * srcA
+                alpha = keyed < 0.025 ? 0.0 : keyed
+
+                let tone = clamp(0.62 + 0.38 * smoothstep(0.22, 0.95, lum), 0.0, 1.0)
+                cloudR[i] = clamp(tone * 0.97, 0.0, 1.0)
+                cloudG[i] = clamp(tone * 0.985, 0.0, 1.0)
+                cloudB[i] = clamp(tone, 0.0, 1.0)
+            }
+
+            rawAlpha[i] = alpha
+            cloudH[i] = alpha * (0.45 + 0.55 * lum)
+        }
+
+        let shadowBlur = boxBlur2Passes(rawAlpha, width: width, height: height, radius: 2)
+        let shadowOffX = -sunVector.dx * 3.5
+        let shadowOffY = -sunVector.dy * 3.5
+        let offXI = Int(shadowOffX.rounded())
+        let offYI = Int(shadowOffY.rounded())
+
+        let lightLen = hypot(hypot(sunVector.dx * 0.68, sunVector.dy * 0.68), 0.73)
+        let lx = (sunVector.dx * 0.68) / lightLen
+        let ly = (sunVector.dy * 0.68) / lightLen
+        let lz = 0.73 / lightLen
+        let reliefStrength = 3.2
+
+        var output = [UInt8](repeating: 0, count: bytesPerRow * height)
+        for y in 0..<height {
+            let yUp = max(0, y - 1) * width
+            let yMid = y * width
+            let yDn = min(height - 1, y + 1) * width
+            let sy = min(height - 1, max(0, y - offYI)) * width
+
+            for x in 0..<width {
+                let i = yMid + x
+                let cA = rawAlpha[i]
+                let sx = min(width - 1, max(0, x - offXI))
+                let sA = clamp(shadowBlur[sy + sx] * 0.44, 0.0, 0.40)
+
+                if cA <= 0.001 && sA <= 0.001 { continue }
+
+                var r = cloudR[i]
+                var g = cloudG[i]
+                var b = cloudB[i]
+
+                if cA > 0.01 {
+                    let xL = max(0, x - 1)
+                    let xR = min(width - 1, x + 1)
+                    let gx = (
+                        (cloudH[yUp + xR] + 2.0 * cloudH[yMid + xR] + cloudH[yDn + xR])
+                        - (cloudH[yUp + xL] + 2.0 * cloudH[yMid + xL] + cloudH[yDn + xL])
+                    ) * 0.25
+                    let gy = (
+                        (cloudH[yDn + xL] + 2.0 * cloudH[yDn + x] + cloudH[yDn + xR])
+                        - (cloudH[yUp + xL] + 2.0 * cloudH[yUp + x] + cloudH[yUp + xR])
+                    ) * 0.25
+
+                    let nx = -gx * reliefStrength
+                    let ny = -gy * reliefStrength
+                    let nz = 1.0
+                    let nLen = sqrt(nx * nx + ny * ny + nz * nz)
+                    let diffuse = (nx * lx + ny * ly + nz * lz) / nLen
+                    let delta = clamp((diffuse - lz) * 1.45, -0.45, 0.45)
+
+                    if delta > 0 {
+                        r = clamp(r + delta * 0.22, 0.0, 1.0)
+                        g = clamp(g + delta * 0.20, 0.0, 1.0)
+                        b = clamp(b + delta * 0.14, 0.0, 1.0)
+                    } else if delta < 0 {
+                        r = clamp(r + delta * 0.30, 0.0, 1.0)
+                        g = clamp(g + delta * 0.23, 0.0, 1.0)
+                        b = clamp(b + delta * 0.10, 0.0, 1.0)
+                    }
+                }
+
+                let invCA = 1.0 - cA
+                let outA = cA + sA * invCA
+                let outR = r * cA + (6.0 / 255.0) * sA * invCA
+                let outG = g * cA + (16.0 / 255.0) * sA * invCA
+                let outB = b * cA + (32.0 / 255.0) * sA * invCA
+
+                let p = i * 4
+                output[p] = UInt8(clamp(outR * 255.0, 0.0, 255.0).rounded())
+                output[p + 1] = UInt8(clamp(outG * 255.0, 0.0, 255.0).rounded())
+                output[p + 2] = UInt8(clamp(outB * 255.0, 0.0, 255.0).rounded())
+                output[p + 3] = UInt8(clamp(outA * 255.0, 0.0, 255.0).rounded())
+            }
+        }
+
+        guard let outCtx = CGContext(
+            data: &output,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ), let outImage = outCtx.makeImage() else {
+            return nil
+        }
+
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, "public.png" as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, outImage, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            return nil
+        }
+        return outData as Data
+    }
+
+    private static func boxBlur2Passes(_ src: [Double], width: Int, height: Int, radius: Int) -> [Double] {
+        var temp = [Double](repeating: 0, count: width * height)
+        var dst = src
+        let span = Double(radius * 2 + 1)
+
+        for _ in 0..<2 {
+            for y in 0..<height {
+                let row = y * width
+                var sum = dst[row] * Double(radius + 1)
+                for x in 1...radius {
+                    sum += dst[row + min(width - 1, x)]
+                }
+                for x in 0..<width {
+                    temp[row + x] = sum / span
+                    let addX = min(width - 1, x + radius + 1)
+                    let remX = max(0, x - radius)
+                    sum += dst[row + addX] - dst[row + remX]
+                }
+            }
+            for x in 0..<width {
+                var sum = temp[x] * Double(radius + 1)
+                for y in 1...radius {
+                    sum += temp[min(height - 1, y) * width + x]
+                }
+                for y in 0..<height {
+                    dst[y * width + x] = sum / span
+                    let addY = min(height - 1, y + radius + 1)
+                    let remY = max(0, y - radius)
+                    sum += temp[addY * width + x] - temp[remY * width + x]
+                }
+            }
+        }
+        return dst
+    }
+}
+
 final class CachedSatelliteTileOverlay: MKTileOverlay {
     private let session: URLSession
     private let memoryCache: NSCache<NSString, NSData>
+    private let processQueue: DispatchQueue
+    private let mode: SatelliteCloudLayer
+    private let sunVector: (dx: Double, dy: Double)
 
     init(
         urlTemplate: String,
+        mode: SatelliteCloudLayer,
+        sunVector: (dx: Double, dy: Double),
         session: URLSession,
-        memoryCache: NSCache<NSString, NSData>
+        memoryCache: NSCache<NSString, NSData>,
+        processQueue: DispatchQueue
     ) {
+        self.mode = mode
+        self.sunVector = sunVector
         self.session = session
         self.memoryCache = memoryCache
+        self.processQueue = processQueue
         super.init(urlTemplate: urlTemplate)
     }
 
     override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
         let tileURL = url(forTilePath: path)
-        let key = tileURL.absoluteString as NSString
+        let key = "\(mode.rawValue)|\(tileURL.absoluteString)" as NSString
         if let cached = memoryCache.object(forKey: key) {
             result(cached as Data, nil)
             return
@@ -67,11 +307,20 @@ final class CachedSatelliteTileOverlay: MKTileOverlay {
         request.cachePolicy = .returnCacheDataElseLoad
         let task = session.dataTask(with: request) { [weak self] data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            if error == nil, (200...299).contains(status), let data, !data.isEmpty {
-                self?.memoryCache.setObject(data as NSData, forKey: key, cost: data.count)
-                result(data, nil)
-            } else {
+            guard error == nil, (200...299).contains(status), let data, !data.isEmpty else {
                 result(nil, error ?? URLError(.badServerResponse))
+                return
+            }
+            guard let self else {
+                result(data, nil)
+                return
+            }
+            let mode = self.mode
+            let sunVector = self.sunVector
+            self.processQueue.async { [weak self] in
+                let processed = CloudTileProcessor.process(data: data, mode: mode, sunVector: sunVector) ?? data
+                self?.memoryCache.setObject(processed as NSData, forKey: key, cost: processed.count)
+                result(processed, nil)
             }
         }
         task.resume()
@@ -79,11 +328,21 @@ final class CachedSatelliteTileOverlay: MKTileOverlay {
 }
 
 final class SatelliteTileLayer {
+    private static let maxCachedOverlays = 20
+
     private(set) var overlay: MKTileOverlay?
+    private var activeCacheKey: String?
+    private var overlayCache: [String: CachedSatelliteTileOverlay] = [:]
+    private var overlayOrder: [String] = []
     private var mode: SatelliteCloudLayer = .off
-    private var opacity: Double = 0.60
+    private var opacity: Double = 0.90
     private let session: URLSession
     private let memoryCache: NSCache<NSString, NSData>
+    private let processQueue = DispatchQueue(
+        label: "com.jaccuweather.cloud-tile-process",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
 
     init() {
         let config = URLSessionConfiguration.default
@@ -98,38 +357,89 @@ final class SatelliteTileLayer {
 
         let cache = NSCache<NSString, NSData>()
         cache.countLimit = 512
-        cache.totalCostLimit = 48 * 1024 * 1024
+        cache.totalCostLimit = 64 * 1024 * 1024
         memoryCache = cache
     }
 
     func sync(
         mode: SatelliteCloudLayer,
         opacity: Double,
+        latitude: Double,
+        longitude: Double,
+        timeStamp: String,
+        frameDate: Date?,
         radarOverlay: MKOverlay,
         on map: MKMapView
     ) {
         self.opacity = opacity
-        if mode != self.mode {
+
+        if mode == .off {
             if let existing = overlay {
                 map.removeOverlay(existing)
                 overlay = nil
             }
+            overlayCache.removeAll()
+            overlayOrder.removeAll()
+            activeCacheKey = nil
+            self.mode = .off
+            return
+        }
+
+        if mode != self.mode {
+            overlayCache.removeAll()
+            overlayOrder.removeAll()
             self.mode = mode
-            guard let template = mode.tileURLTemplate else { return }
-            let tile = CachedSatelliteTileOverlay(
-                urlTemplate: template,
-                session: session,
-                memoryCache: memoryCache
-            )
-            tile.canReplaceMapContent = false
-            tile.minimumZ = 1
-            tile.maximumZ = 10
+        }
+
+        let sector = mode == .geoColor ? (longitude >= -105 ? "E" : "W") : "C"
+        let stamp = mode == .geoColor ? (timeStamp.isEmpty ? "default" : timeStamp) : "live"
+        let cacheKey = "\(mode.rawValue)|\(sector)|\(stamp)"
+
+        if activeCacheKey != cacheKey || overlay == nil {
+            guard let template = mode.tileURLTemplate(longitude: longitude, time: stamp) else { return }
+            let tile: CachedSatelliteTileOverlay
+            if let cached = overlayCache[cacheKey] {
+                tile = cached
+            } else {
+                let sunVector = CloudSunGeometry.sunVector(
+                    latitude: latitude,
+                    longitude: longitude,
+                    date: frameDate ?? Date()
+                )
+                let created = CachedSatelliteTileOverlay(
+                    urlTemplate: template,
+                    mode: mode,
+                    sunVector: sunVector,
+                    session: session,
+                    memoryCache: memoryCache,
+                    processQueue: processQueue
+                )
+                created.canReplaceMapContent = false
+                created.minimumZ = 1
+                created.maximumZ = mode.maximumZoom
+                tile = created
+                overlayCache[cacheKey] = created
+                overlayOrder.append(cacheKey)
+                while overlayOrder.count > Self.maxCachedOverlays {
+                    let evicted = overlayOrder.removeFirst()
+                    if evicted != cacheKey {
+                        overlayCache.removeValue(forKey: evicted)
+                    }
+                }
+            }
+
+            let previous = overlay
             overlay = tile
+            activeCacheKey = cacheKey
             if map.overlays.contains(where: { ($0 as AnyObject) === radarOverlay }) {
                 map.insertOverlay(tile, below: radarOverlay)
             } else {
                 map.addOverlay(tile, level: .aboveRoads)
             }
+            if let previous, previous !== tile {
+                map.removeOverlay(previous)
+            }
+            applyOpacity(opacity, on: map)
             return
         }
 
@@ -481,7 +791,9 @@ final class NOAARadarLayer {
     private static let maxConcurrentPreloads = 5
     private static let overscanPaddingFraction = 0.20
     private static let maxOverscanZoomRatio = 2.2
-    private static let maxWMSLongestEdge = 800
+    private static let maxWMSLongestEdge = 1500
+    private static let radarFeatherSigma = 0.7
+    private static let radarCIContext = CIContext(options: [.cacheIntermediates: false])
 
     private let session: URLSession
     private let decodeQueue = DispatchQueue(
@@ -980,16 +1292,24 @@ final class NOAARadarLayer {
 
     static func decodeCGImage(from data: Data) -> CGImage? {
         guard let png = pngData(data) else { return nil }
+        let rawImage: CGImage?
         if let source = CGImageSourceCreateWithData(png as CFData, nil) {
             let options: [CFString: Any] = [
                 kCGImageSourceShouldCache: true,
                 kCGImageSourceShouldCacheImmediately: true
             ]
-            if let image = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary) {
-                return image
-            }
+            rawImage = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary)
+        } else {
+            rawImage = UIImage(data: png)?.preparingForDisplay()?.cgImage ?? UIImage(data: png)?.cgImage
         }
-        return UIImage(data: png)?.preparingForDisplay()?.cgImage ?? UIImage(data: png)?.cgImage
+        guard let rawImage else { return nil }
+        let ciImage = CIImage(cgImage: rawImage)
+        let extent = ciImage.extent
+        let feathered = ciImage
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: radarFeatherSigma)
+            .cropped(to: extent)
+        return radarCIContext.createCGImage(feathered, from: extent) ?? rawImage
     }
 
     static func cgImage(from data: Data) -> CGImage? {

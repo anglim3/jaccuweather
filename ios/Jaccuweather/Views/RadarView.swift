@@ -19,8 +19,9 @@ struct RadarView: View {
     @State private var radarEnabled = !NOAARadarCatalog.isDemoVentuskyLaunch
     @State private var loopWindow: RadarLoopWindow = .twoHours
     @State private var playbackSpeed: RadarPlaybackSpeed = .normal
-    @State private var mapStyle: RadarMapStyle = .dark
+    @State private var mapStyle: RadarMapStyle = NOAARadarCatalog.isDemoCloudsLaunch ? .hybrid : .dark
     @State private var radarOpacity: Double = 0.85
+    @State private var is3DPitchEnabled = NOAARadarCatalog.isDemoCloudsLaunch
 
     @State private var weatherMapLayer: WeatherMapLayer = NOAARadarCatalog.isDemoVentuskyLaunch ? .temperature : .none
     @State private var weatherMapOpacity: Double = 0.72
@@ -31,8 +32,11 @@ struct RadarView: View {
     @State private var forecastPlaying = false
     @State private var forecastPlayTask: Task<Void, Never>?
 
-    @State private var satelliteLayer: SatelliteCloudLayer = .off
-    @State private var satelliteOpacity: Double = 0.60
+    @State private var satelliteLayer: SatelliteCloudLayer = NOAARadarCatalog.isDemoCloudsLaunch ? .geoColor : .off
+    @State private var satelliteOpacity: Double = 0.90
+    @State private var goesFrames: [GIBSSatelliteCatalog.Frame] = []
+    @State private var lastGOESFetch: Date?
+    @State private var lastGOESSectorEast: Bool?
 
     @State private var windEnabled = NOAARadarCatalog.isDemoWindLaunch || NOAARadarCatalog.isDemoVentuskyLaunch
     @State private var windOpacity: Double = 0.85
@@ -171,12 +175,23 @@ struct RadarView: View {
         return tropicalBundle.boundingRegion
     }
 
+    private var activeGOESFrame: GIBSSatelliteCatalog.Frame? {
+        guard satelliteLayer == .geoColor, !goesFrames.isEmpty else { return nil }
+        if noaaFrames.indices.contains(noaaIndex),
+           let matched = GIBSSatelliteCatalog.nearestFrame(to: noaaFrames[noaaIndex].time, in: goesFrames) {
+            return matched
+        }
+        return goesFrames.last
+    }
+
     private var creditTitle: String {
         var parts: [String] = []
         if radarEnabled && mosaic != nil {
-            parts.append("NOAA / NWS MRMS")
+            parts.append(satelliteLayer == .geoColor ? "NOAA MRMS" : "NOAA / NWS MRMS")
         }
-        if satelliteLayer != .off {
+        if satelliteLayer == .geoColor {
+            parts.append("NASA GIBS")
+        } else if satelliteLayer != .off {
             parts.append("GOES")
         }
         if tropicalEnabled && !tropicalBundle.isEmpty {
@@ -212,6 +227,9 @@ struct RadarView: View {
                 inspectorCoordinate: distancePin?.coordinate,
                 satelliteLayer: isActive ? satelliteLayer : .off,
                 satelliteOpacity: satelliteOpacity,
+                satelliteStamp: activeGOESFrame?.stamp ?? "default",
+                satelliteDate: activeGOESFrame?.time,
+                is3DPitchEnabled: is3DPitchEnabled,
                 windEnabled: windEnabled,
                 windOpacity: windOpacity,
                 windTopSafeInset: proxy.safeAreaInsets.top,
@@ -345,11 +363,17 @@ struct RadarView: View {
                     async let noaaTask: Void = refreshNOAA(resetToLatest: false)
                     async let alertsTask: Void = refreshAlertsIfNeeded(force: false)
                     async let tropicalTask: Void = refreshTropicalIfNeeded(force: false)
-                    _ = await (noaaTask, alertsTask, tropicalTask)
+                    async let goesTask: Void = refreshGOESFramesIfNeeded(force: false)
+                    _ = await (noaaTask, alertsTask, tropicalTask, goesTask)
                 }
             } else {
                 setPlaying(false)
                 setForecastPlaying(false)
+            }
+        }
+        .onChange(of: satelliteLayer) { _, newLayer in
+            if newLayer == .geoColor {
+                Task { await refreshGOESFramesIfNeeded(force: true) }
             }
         }
         .onChange(of: weatherMapLayer) { _, newLayer in
@@ -390,6 +414,9 @@ struct RadarView: View {
         }
         .onChange(of: coordinateKey) { _, _ in
             distancePin = nil
+            if satelliteLayer == .geoColor {
+                Task { await refreshGOESFramesIfNeeded(force: false) }
+            }
         }
         .onDisappear {
             setPlaying(false)
@@ -577,6 +604,22 @@ struct RadarView: View {
                     recenterToken += 1
                 }
             )
+
+            Button {
+                is3DPitchEnabled.toggle()
+            } label: {
+                Text(is3DPitchEnabled ? "3D" : "2D")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(is3DPitchEnabled ? theme.accent : theme.text)
+                    .frame(width: 40, height: 40)
+                    .background(floatingGlassBackground(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(is3DPitchEnabled ? theme.accent.opacity(0.75) : theme.cardStroke, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(is3DPitchEnabled ? "Switch to 2D top-down view" : "Switch to 3D tilted view")
 
             if alertsEnabled && !visibleAlerts.isEmpty {
                 Button {
@@ -1167,7 +1210,7 @@ struct RadarView: View {
                             }
                         }
 
-                        HStack(spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                             ForEach(SatelliteCloudLayer.allCases) { layer in
                                 let selected = satelliteLayer == layer
                                 Button {
@@ -1181,9 +1224,11 @@ struct RadarView: View {
                                             .font(.system(size: 10))
                                             .foregroundStyle(theme.faint)
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
                                     }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity, minHeight: 46)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 6)
                                     .background(
                                         selected ? theme.glassStrong : theme.stat,
                                         in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1782,7 +1827,8 @@ struct RadarView: View {
         async let noaaTask: Void = refreshNOAA(resetToLatest: false)
         async let alertsTask: Void = refreshAlertsIfNeeded(force: true)
         async let tropicalTask: Void = refreshTropicalIfNeeded(force: true)
-        _ = await (noaaTask, alertsTask, tropicalTask)
+        async let goesTask: Void = refreshGOESFramesIfNeeded(force: true)
+        _ = await (noaaTask, alertsTask, tropicalTask, goesTask)
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
             if Task.isCancelled { return }
@@ -1790,9 +1836,27 @@ struct RadarView: View {
                 async let noaaTask: Void = refreshNOAA(resetToLatest: false)
                 async let alertsTask: Void = refreshAlertsIfNeeded(force: false)
                 async let tropicalTask: Void = refreshTropicalIfNeeded(force: false)
-                _ = await (noaaTask, alertsTask, tropicalTask)
+                async let goesTask: Void = refreshGOESFramesIfNeeded(force: false)
+                _ = await (noaaTask, alertsTask, tropicalTask, goesTask)
             }
         }
+    }
+
+    private func refreshGOESFramesIfNeeded(force: Bool) async {
+        guard satelliteLayer == .geoColor else { return }
+        let isEast = model.coordinate.longitude >= -105
+        let sectorChanged = lastGOESSectorEast != isEast
+        if !force, !sectorChanged, let lastGOESFetch, Date().timeIntervalSince(lastGOESFetch) < 300 {
+            return
+        }
+        let fetched = await GIBSSatelliteCatalog.loadFrames(
+            longitude: model.coordinate.longitude,
+            userAgent: Secrets.nwsUserAgent
+        )
+        guard (model.coordinate.longitude >= -105) == isEast else { return }
+        goesFrames = fetched
+        lastGOESSectorEast = isEast
+        lastGOESFetch = Date()
     }
 
     private func refreshAlertsIfNeeded(force: Bool) async {
@@ -2619,6 +2683,9 @@ struct RadarMapView: UIViewRepresentable {
     let inspectorCoordinate: GeoCoordinate?
     let satelliteLayer: SatelliteCloudLayer
     let satelliteOpacity: Double
+    let satelliteStamp: String
+    let satelliteDate: Date?
+    let is3DPitchEnabled: Bool
     let windEnabled: Bool
     let windOpacity: Double
     let windTopSafeInset: CGFloat
@@ -2655,7 +2722,10 @@ struct RadarMapView: UIViewRepresentable {
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        applyMapStyle(.dark, to: map)
+        map.isPitchEnabled = true
+        map.isRotateEnabled = true
+        applyMapStyle(mapStyle, to: map)
+        context.coordinator.lastMapStyle = mapStyle
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.cancelsTouchesInView = false
@@ -2719,10 +2789,11 @@ struct RadarMapView: UIViewRepresentable {
             coordinator.lastRecenterToken = recenterToken
             coordinator.notifyRegion(map)
         } else if moved {
+            let initialSpan: CLLocationDegrees = NOAARadarCatalog.isDemoCloudsLaunch ? 6.5 : 1.2
             map.setRegion(
                 MKCoordinateRegion(
                     center: coordinate,
-                    span: MKCoordinateSpan(latitudeDelta: 1.2, longitudeDelta: 1.2)
+                    span: MKCoordinateSpan(latitudeDelta: initialSpan, longitudeDelta: initialSpan)
                 ),
                 animated: false
             )
@@ -2738,6 +2809,20 @@ struct RadarMapView: UIViewRepresentable {
                 ),
                 animated: true
             )
+        }
+
+        if coordinator.lastPitchEnabled != is3DPitchEnabled {
+            let wasInitial = coordinator.lastPitchEnabled == nil
+            coordinator.lastPitchEnabled = is3DPitchEnabled
+            if !wasInitial || is3DPitchEnabled {
+                let targetCenter = moved ? coordinate : map.centerCoordinate
+                let spanDelta = moved ? (NOAARadarCatalog.isDemoCloudsLaunch ? 6.5 : 1.2) : map.region.span.latitudeDelta
+                if map.bounds.width > 10 && map.bounds.height > 10 {
+                    RadarMapView.applyPitch(is3DPitchEnabled, center: targetCenter, spanDelta: spanDelta, animated: !wasInitial, to: map)
+                } else {
+                    coordinator.pendingPitch = (is3DPitchEnabled, targetCenter, spanDelta)
+                }
+            }
         }
 
         if let focusTarget, coordinator.lastFocusToken != focusTarget.token {
@@ -2785,6 +2870,10 @@ struct RadarMapView: UIViewRepresentable {
         coordinator.satellite.sync(
             mode: satelliteLayer,
             opacity: satelliteOpacity,
+            latitude: map.centerCoordinate.latitude,
+            longitude: map.centerCoordinate.longitude,
+            timeStamp: satelliteStamp,
+            frameDate: satelliteDate,
             radarOverlay: coordinator.noaa.overlay,
             on: map
         )
@@ -2868,6 +2957,23 @@ struct RadarMapView: UIViewRepresentable {
         }
     }
 
+    static func applyPitch(
+        _ enabled: Bool,
+        center: CLLocationCoordinate2D,
+        spanDelta: CLLocationDegrees,
+        animated: Bool,
+        to map: MKMapView
+    ) {
+        let distance = max(25_000, min(6_000_000, max(spanDelta, 0.2) * 220_000))
+        let camera = MKMapCamera(
+            lookingAtCenter: center,
+            fromDistance: distance,
+            pitch: enabled ? 45 : 0,
+            heading: map.camera.heading
+        )
+        map.setCamera(camera, animated: animated)
+    }
+
     private func applyMapStyle(_ style: RadarMapStyle, to map: MKMapView) {
         switch style {
         case .dark:
@@ -2878,11 +2984,14 @@ struct RadarMapView: UIViewRepresentable {
         case .hybrid:
             map.overrideUserInterfaceStyle = .dark
             let config = MKHybridMapConfiguration()
+            config.elevationStyle = .realistic
             config.pointOfInterestFilter = .excludingAll
             map.preferredConfiguration = config
         case .satellite:
             map.overrideUserInterfaceStyle = .dark
-            map.preferredConfiguration = MKImageryMapConfiguration()
+            let config = MKImageryMapConfiguration()
+            config.elevationStyle = .realistic
+            map.preferredConfiguration = config
         case .standard:
             map.overrideUserInterfaceStyle = .light
             let config = MKStandardMapConfiguration(emphasisStyle: .default)
@@ -2910,6 +3019,8 @@ struct RadarMapView: UIViewRepresentable {
         var lastCoordinate: CLLocationCoordinate2D?
         var lastTitle: String?
         var lastMapStyle: RadarMapStyle?
+        var lastPitchEnabled: Bool?
+        var pendingPitch: (enabled: Bool, center: CLLocationCoordinate2D, spanDelta: CLLocationDegrees)?
         var lastRecenterToken = 0
         var lastFocusToken = 0
         var lastInspectorFetchToken = 0
@@ -2919,7 +3030,7 @@ struct RadarMapView: UIViewRepresentable {
         var didFrameDemo = false
         var radarOpacity: Double = 0.85
         var weatherMapOpacity: Double = 0.72
-        var satelliteOpacity: Double = 0.60
+        var satelliteOpacity: Double = 0.90
 
         private var alertOverlays: [MKPolygon] = []
         private var alertCategories: [ObjectIdentifier: RadarAlertCategory] = [:]
@@ -3057,6 +3168,10 @@ struct RadarMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            if let pending = pendingPitch, mapView.bounds.width > 10 && mapView.bounds.height > 10 {
+                pendingPitch = nil
+                RadarMapView.applyPitch(pending.enabled, center: pending.center, spanDelta: pending.spanDelta, animated: false, to: mapView)
+            }
             noaa.regionDidChange()
             weatherController.regionDidChange(map: mapView)
             windController.regionDidChange(map: mapView, overlayView: windOverlayView)

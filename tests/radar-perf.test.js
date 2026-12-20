@@ -218,7 +218,7 @@ test('radar performance architecture: caches, concurrency, pre-warming, off-main
   assert.match(overlaySrc, /com\.jaccuweather\.noaa-decode/);
   assert.match(overlaySrc, /NSCache<NSString,\s*CGImage>/);
   assert.match(overlaySrc, /maxConcurrentPreloads\s*=\s*5/);
-  assert.match(overlaySrc, /maxWMSLongestEdge\s*=\s*800/);
+  assert.match(overlaySrc, /maxWMSLongestEdge\s*=\s*1500/);
   assert.match(overlaySrc, /overscanRect\(/);
   assert.match(overlaySrc, /deadline:\s*\.now\(\)\s*\+\s*0\.16/);
 

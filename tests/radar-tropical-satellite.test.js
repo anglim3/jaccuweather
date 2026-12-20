@@ -26,13 +26,23 @@ struct RadarTropicalSatelliteCheck {
         // 1. GOES Satellite tile URLs
         check(SatelliteCloudLayer.off.tileURLTemplate == nil, "off has nil template")
         check(
+            SatelliteCloudLayer.geoColor.tileURLTemplate(longitude: -75, time: "default")
+                == "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png",
+            "geoColor east template"
+        )
+        check(
+            SatelliteCloudLayer.geoColor.tileURLTemplate(longitude: -118, time: "default")
+                == "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-West_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png",
+            "geoColor west template"
+        )
+        check(
             SatelliteCloudLayer.infrared.tileURLTemplate
-                == "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes-ir-4km-900913/{z}/{x}/{y}.png",
+                == "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes_east_conus_ch13/{z}/{x}/{y}.png",
             "infrared template"
         )
         check(
             SatelliteCloudLayer.visible.tileURLTemplate
-                == "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes-vis-1km-900913/{z}/{x}/{y}.png",
+                == "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/goes_east_conus_ch02/{z}/{x}/{y}.png",
             "visible template"
         )
 
