@@ -136,7 +136,7 @@ test('project settings are unchanged', () => {
   assert.ok(teams.length > 0);
   assert.ok(teams.every((t) => t === 'DEVELOPMENT_TEAM = "";'));
   assert.ok(pbx.match(/MARKETING_VERSION = [^;]*;/g).every((t) => t === 'MARKETING_VERSION = 0.6.4;'));
-  assert.ok(pbx.match(/CURRENT_PROJECT_VERSION = [^;]*;/g).every((t) => t === 'CURRENT_PROJECT_VERSION = 16;'));
+  assert.ok(pbx.match(/CURRENT_PROJECT_VERSION = [^;]*;/g).every((t) => t === 'CURRENT_PROJECT_VERSION = 18;'));
 });
 
 test('new code has no SF Symbols', () => {

@@ -50,7 +50,8 @@ enum WhatsNewCatalog {
         "0.6.4": [
             WhatsNewItem(icon: "clear-day", folder: "weather", text: "Larger icons, unified metric styling, and higher contrast on Now"),
             WhatsNewItem(icon: "overcast-day-snow", folder: "weather", text: "Weekly Snow Totals bar chart on Now"),
-            WhatsNewItem(icon: "thermometer", folder: "cards", text: "Flush-left 48-hour strip and aligned forecast chart axes")
+            WhatsNewItem(icon: "thermometer", folder: "cards", text: "Flush-left 48-hour strip and aligned forecast chart axes"),
+            WhatsNewItem(icon: "overcast-day-rain", folder: "weather", text: "Volumetric GOES True-Color clouds, 3D radar tilt, and sharper radar")
         ]
     ]
 
