@@ -123,7 +123,8 @@ struct RadarView: View {
     private var forecastTimeLabel: String? {
         guard let weatherGrid,
               weatherGrid.hourTimestamps.indices.contains(effectiveForecastHour),
-              let date = WeatherForecastGrid.parseOpenMeteoGMTDate(weatherGrid.hourTimestamps[effectiveForecastHour]) else {
+              let date = (weatherGrid.hourDates.indices.contains(effectiveForecastHour) ? weatherGrid.hourDates[effectiveForecastHour] : nil)
+                ?? WeatherForecastGrid.parseOpenMeteoGMTDate(weatherGrid.hourTimestamps[effectiveForecastHour]) else {
             return nil
         }
         let formatter = Self.forecastTimeFormatter(utcOffset: model.weather?.utcOffset ?? 0)
@@ -2814,13 +2815,14 @@ struct RadarMapView: UIViewRepresentable {
             on: map
         )
 
-        let externalWindField: WindGridField? = (needsForecastGrid ? coordinator.weatherController.grid?.windField(forHour: forecastHourIndex) : nil)
+        let externalWindField = coordinator.weatherController.grid?.windField(forHour: forecastHourIndex)
         coordinator.windOverlayView.topSafeInset = windTopSafeInset
         coordinator.windController.sync(
             enabled: windEnabled,
             active: isActive,
             opacity: windOpacity,
             externalWindField: externalWindField,
+            suppressStandaloneFetch: coordinator.weatherController.isFetching,
             map: map,
             overlayView: coordinator.windOverlayView
         )
