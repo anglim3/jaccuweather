@@ -194,6 +194,7 @@ struct RadarView: View {
     }
 
     var body: some View {
+        GeometryReader { proxy in
         ZStack {
             RadarMapView(
                 coordinate: model.coordinate,
@@ -212,6 +213,7 @@ struct RadarView: View {
                 satelliteOpacity: satelliteOpacity,
                 windEnabled: windEnabled,
                 windOpacity: windOpacity,
+                windTopSafeInset: proxy.safeAreaInsets.top,
                 isActive: isActive,
                 tropicalBundle: tropicalEnabled ? tropicalBundle : .empty,
                 tropicalRevision: tropicalRevision,
@@ -301,6 +303,7 @@ struct RadarView: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
             }
+        }
         }
         .tint(theme.accent)
         .background { HorizonBackground() }
@@ -2618,6 +2621,7 @@ struct RadarMapView: UIViewRepresentable {
     let satelliteOpacity: Double
     let windEnabled: Bool
     let windOpacity: Double
+    let windTopSafeInset: CGFloat
     let isActive: Bool
     let tropicalBundle: TropicalWeatherBundle
     let tropicalRevision: Int
@@ -2811,6 +2815,7 @@ struct RadarMapView: UIViewRepresentable {
         )
 
         let externalWindField: WindGridField? = (needsForecastGrid ? coordinator.weatherController.grid?.windField(forHour: forecastHourIndex) : nil)
+        coordinator.windOverlayView.topSafeInset = windTopSafeInset
         coordinator.windController.sync(
             enabled: windEnabled,
             active: isActive,

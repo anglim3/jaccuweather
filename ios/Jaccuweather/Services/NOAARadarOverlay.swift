@@ -857,6 +857,7 @@ final class WindStreamlineOverlayView: UIView {
     private var particles: [Particle] = []
     private var displayLink: CADisplayLink?
     private var lastFrameTimestamp: CFTimeInterval = 0
+    var topSafeInset: CGFloat = 0
     private var isWindEnabled = false
     private var isTabActive = false
     private var isAppForeground = true
@@ -1139,6 +1140,13 @@ final class WindStreamlineOverlayView: UIView {
                 x: (mapX - visibleRect.origin.x) * scaleX,
                 y: (mp.y - visibleRect.origin.y) * scaleY
             )
+        }
+
+        let clipTop = max(topSafeInset, safeAreaInsets.top, mapView.safeAreaInsets.top)
+        context.saveGState()
+        defer { context.restoreGState() }
+        if clipTop > 0 {
+            context.clip(to: CGRect(x: 0, y: clipTop, width: bounds.width, height: max(0, bounds.height - clipTop)))
         }
 
         context.setLineCap(.round)
