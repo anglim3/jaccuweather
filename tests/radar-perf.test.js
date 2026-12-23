@@ -23,7 +23,8 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 @main
 struct RadarPerfCheck {
     static func main() {
-        // 1. Overscan containment and SpatialGridCache reuse (no refetch on small/medium pan)
+        // 1. Overscan containment and SpatialGridCache reuse (1.10 overscan, coarse fallback)
+        check(abs(SpatialGridCache<String>.defaultOverscanPadding - 1.10) < 0.001, "overscan padding must be 1.10")
         let centerViewport = WindGridField.viewportGridBounds(
             centerLat: 40.5,
             centerLon: -74.7,
@@ -42,28 +43,49 @@ struct RadarPerfCheck {
         let t0 = Date(timeIntervalSince1970: 1_766_180_000)
         let stored = cache.store(bounds: paddedBounds, value: "grid-nj", fetchedAt: t0)
 
-        // Small pan (0.35 deg east, 0.25 deg north) stays inside 55% overscan -> cache hit
-        let smallPanViewport = WindGridField.viewportGridBounds(
-            centerLat: 40.75,
-            centerLon: -74.35,
+        // Small/medium pan (0.85 deg east, 0.55 deg north) stays inside 110% overscan -> cache hit
+        let mediumPanViewport = WindGridField.viewportGridBounds(
+            centerLat: 41.05,
+            centerLon: -73.85,
             latDelta: 1.2,
             lonDelta: 1.2,
             paddingFraction: 0
         )
-        let panHit = cache.lookup(forViewport: smallPanViewport, now: t0.addingTimeInterval(60))
-        check(panHit?.id == stored.id, "small pan must hit spatial cache without network refetch")
+        let panHit = cache.lookup(forViewport: mediumPanViewport, now: t0.addingTimeInterval(60))
+        check(panHit?.id == stored.id, "medium pan must hit 110% spatial cache without network refetch")
 
-        // Large pan (3.0 deg east) leaves overscan -> cache miss
+        // Large pan (3.5 deg east) leaves overscan -> cache miss
         let largePanViewport = WindGridField.viewportGridBounds(
             centerLat: 40.5,
-            centerLon: -71.7,
+            centerLon: -71.2,
             latDelta: 1.2,
             lonDelta: 1.2,
             paddingFraction: 0
         )
         check(cache.lookup(forViewport: largePanViewport, now: t0.addingTimeInterval(60)) == nil, "large pan must miss")
 
-        // Deep zoom-in (4x zoom in -> ratio > 3.8) -> cache miss for sharper resolution
+        // Coarse fallback cache hit on zoom-out or partial overlap (30-min TTL)
+        let coarseCache = SpatialGridCache<String>(
+            maxEntries: 4,
+            ttl: SpatialGridCache<String>.defaultCoarseTTL,
+            maxZoomRatio: SpatialGridCache<String>.defaultFallbackMaxZoomRatio
+        )
+        let coarseBounds = WindGridField.viewportGridBounds(
+            centerLat: 40.5,
+            centerLon: -74.7,
+            latDelta: 1.2,
+            lonDelta: 1.2,
+            paddingFraction: SpatialGridCache<String>.defaultCoarseOverscanMultiplier
+        )
+        let coarseEntry = coarseCache.store(bounds: coarseBounds, value: "coarse-northeast", fetchedAt: t0)
+        let fallbackHit = coarseCache.lookupFallback(forViewport: largePanViewport, now: t0.addingTimeInterval(20 * 60))
+        check(fallbackHit?.id == coarseEntry.id, "coarse fallback must remain valid at 20 min for instant pan")
+        check(
+            coarseCache.lookupFallback(forViewport: largePanViewport, now: t0.addingTimeInterval(31 * 60)) == nil,
+            "coarse fallback must expire after 30 min"
+        )
+
+        // Deep zoom-in (4x zoom in -> ratio > 6.0) -> cache miss for sharper resolution
         let deepZoomViewport = WindGridField.viewportGridBounds(
             centerLat: 40.5,
             centerLon: -74.7,
@@ -73,7 +95,7 @@ struct RadarPerfCheck {
         )
         check(cache.lookup(forViewport: deepZoomViewport, now: t0.addingTimeInterval(60)) == nil, "deep zoom-in must miss")
 
-        // Slight zoom-in (1.4x) -> cache hit
+        // Mild zoom-in (1.4x) -> cache hit
         let mildZoomViewport = WindGridField.viewportGridBounds(
             centerLat: 40.5,
             centerLon: -74.7,
@@ -88,6 +110,109 @@ struct RadarPerfCheck {
             cache.lookup(forViewport: centerViewport, now: t0.addingTimeInterval(SpatialGridCache<String>.defaultTTL + 1)) == nil,
             "expired TTL must miss"
         )
+
+        // 1b. Slippy tile math, prefetch ring, center-out ordering, and overview tiles
+        let njTile = SlippyTileCoord.from(latitude: 40.58, longitude: -74.66, zoom: 6)
+        check(njTile.z == 6 && njTile.x == 18 && njTile.y == 24, "NJ z=6 tile expected (18,24), got \\(njTile)")
+        let njBox = njTile.epsg3857Box
+        check(njBox.minX < njBox.maxX && njBox.minY < njBox.maxY, "EPSG:3857 box valid")
+        let njGeo = njTile.geoBounds
+        check(njGeo.contains(GeoCoordinate(latitude: 40.58, longitude: -74.66)), "tile geoBounds must contain NJ")
+
+        // Parent sub-rect math across 1 and 2 levels
+        let parent1 = njTile.parent(at: 5)!
+        check(parent1.coord == SlippyTileCoord(z: 5, x: 9, y: 12), "parent z=5 coord")
+        check(abs(parent1.srcX - 0.0) < 1e-6 && abs(parent1.srcY - 0.0) < 1e-6 && abs(parent1.srcSize - 0.5) < 1e-6, "parent z=5 top-left quadrant")
+        let parent2 = SlippyTileCoord(z: 6, x: 19, y: 25).parent(at: 4)!
+        check(parent2.coord == SlippyTileCoord(z: 4, x: 4, y: 6), "parent z=4 coord")
+        check(abs(parent2.srcX - 0.75) < 1e-6 && abs(parent2.srcY - 0.25) < 1e-6 && abs(parent2.srcSize - 0.25) < 1e-6, "parent z=4 sub-rect")
+
+        // Immediate children
+        let kids = parent1.coord.children()
+        check(kids.count == 4 && kids.contains(njTile), "children include njTile")
+
+        // 1-tile prefetch ring wraps cleanly and expands around visible tiles
+        let worldW = 1000.0
+        let visNorm = njTile.normalizedRect
+        let visTiles = SlippyTileCoord.tileRange(
+            minX: visNorm.x * worldW,
+            minY: visNorm.y * worldW,
+            maxX: (visNorm.x + visNorm.width) * worldW,
+            maxY: (visNorm.y + visNorm.height) * worldW,
+            worldWidth: worldW,
+            zoom: 6,
+            ringPadding: 0
+        )
+        let ringTiles = SlippyTileCoord.tileRange(
+            minX: visNorm.x * worldW,
+            minY: visNorm.y * worldW,
+            maxX: (visNorm.x + visNorm.width) * worldW,
+            maxY: (visNorm.y + visNorm.height) * worldW,
+            worldWidth: worldW,
+            zoom: 6,
+            ringPadding: 1
+        )
+        check(visTiles.count == 1 && visTiles[0] == njTile, "single visible tile")
+        check(ringTiles.count == 9, "1-tile ring around 1 tile must yield 3x3=9 tiles, got \\(ringTiles.count)")
+        let ordered = SlippyTileCoord.orderedTiles(
+            visible: visTiles,
+            all: ringTiles,
+            centerMapX: (visNorm.x + visNorm.width * 0.5) * worldW,
+            centerMapY: (visNorm.y + visNorm.height * 0.5) * worldW,
+            worldWidth: worldW
+        )
+        check(ordered.first == njTile && ordered.count == 9, "orderedTiles puts visible center first")
+
+        // Antimeridian wrap on ring padding
+        let edgeTiles = SlippyTileCoord.tileRange(minX: 0, minY: 0, maxX: 1, maxY: 1, worldWidth: 1000, zoom: 4, ringPadding: 1)
+        check(edgeTiles.contains(SlippyTileCoord(z: 4, x: 15, y: 0)), "ring wraps across antimeridian x=0 -> x=15")
+
+        // Overview tiles covering CONUS at z=4 stay tiny (<= 12 tiles)
+        let conusOverview = SlippyTileCoord.overviewTiles(forBounds: RadarBounds(minLat: 20, maxLat: 55, minLon: -130, maxLon: -60), zoom: 4)
+        check(conusOverview.count >= 4 && conusOverview.count <= 12, "CONUS z=4 overview count expected 4...12, got \\(conusOverview.count)")
+
+        // Tile URL uses TILED=true and 256x256
+        let wmsTileURL = NOAAGetMap.tileURL(
+            endpoint: NOAAMosaic.conus.endpoint,
+            layer: NOAAMosaic.conus.id,
+            tile: njTile,
+            time: "2026-12-23T12:00:00Z"
+        )!.absoluteString
+        check(wmsTileURL.contains("TILED=true") && wmsTileURL.contains("WIDTH=256") && wmsTileURL.contains("HEIGHT=256"), "WMS tile URL flags")
+        check(wmsTileURL.contains("CRS=EPSG:3857") && wmsTileURL.contains("TIME=2026-12-23T12:00:00Z"), "WMS tile CRS & TIME")
+
+        // 1c. TileFallbackResolver (exact, ancestor, children, miss)
+        let exactRes = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 8) { c in
+            c == njTile ? "exact" : (c == parent1.coord ? "p1" : nil)
+        }
+        if case .exact(let val) = exactRes { check(val == "exact", "exact resolution") } else { check(false, "expected exact") }
+
+        let ancestorRes = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 8) { c in
+            c == parent2.coord ? "p2" : nil
+        }
+        if case .ancestor(let val, _, _, let sz) = ancestorRes {
+            check(val == "p2" && abs(sz - 0.25) < 1e-6, "ancestor resolution z-2")
+        } else { check(false, "expected ancestor") }
+
+        let childTarget = SlippyTileCoord(z: 5, x: 9, y: 12)
+        let childHit = SlippyTileCoord(z: 6, x: 19, y: 24)
+        let childRes = TileFallbackResolver.resolve(coord: childTarget, minZoom: 2, maxZoom: 8) { c in
+            c == childHit ? "c-ne" : nil
+        }
+        if case .children(let items) = childRes {
+            check(items.count == 1 && items[0].image == "c-ne" && abs(items[0].dstX - 0.5) < 1e-6 && abs(items[0].dstY - 0.0) < 1e-6, "child quadrant resolution")
+        } else { check(false, "expected children") }
+
+        let missRes: TileFallbackResolver.Resolution<String>? = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 8) { _ in nil }
+        check(missRes == nil, "empty cache must resolve nil")
+
+        // 1d. TileCacheTTL (immutable timestamped vs 120s live/default)
+        check(TileCacheTTL.isImmutable(stamp: "2026-12-23T12:00:00Z"), "timestamped frame is immutable")
+        check(!TileCacheTTL.isImmutable(stamp: "default"), "default frame is mutable")
+        check(!TileCacheTTL.isImmutable(stamp: "live"), "live frame is mutable")
+        check(TileCacheTTL.isFresh(storedAt: t0, stamp: "2026-12-23T12:00:00Z", now: t0.addingTimeInterval(86_400)), "immutable frame stays fresh 24h+")
+        check(TileCacheTTL.isFresh(storedAt: t0, stamp: "default", now: t0.addingTimeInterval(60)), "default frame fresh at 60s")
+        check(!TileCacheTTL.isFresh(storedAt: t0, stamp: "default", now: t0.addingTimeInterval(121)), "default frame expires after 120s")
 
         // 2. WMS pixel dimension cap (preserves aspect ratio, caps longest edge at 800, min 64)
         let portrait = NOAAGetMap.clampedPixelSize(boundsWidth: 393, boundsHeight: 852, scale: 3)
@@ -204,30 +329,45 @@ test('spatial overscan cache, WMS cap, 256-entry LUT accuracy, and sub-2ms raste
   }
 });
 
-test('radar performance architecture: caches, concurrency, pre-warming, off-main-thread decode, and guardrails', () => {
+test('radar performance architecture: tiled overlays, disk cache, drag prefetch, and guardrails', () => {
   const modelSrc = fs.readFileSync(modelPath, 'utf8');
   const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
   const viewSrc = fs.readFileSync(viewPath, 'utf8');
 
-  // Satellite cloud overlay: custom MKOverlay + dedicated URLSession + URLCache + NSCache
-  assert.match(overlaySrc, /class SatelliteCloudOverlay:\s*NSObject,\s*MKOverlay/);
-  assert.match(overlaySrc, /class SatelliteCloudRenderer:\s*MKOverlayRenderer/);
-  assert.match(overlaySrc, /httpMaximumConnectionsPerHost\s*=\s*8/);
-  assert.match(overlaySrc, /NSCache<NSString,\s*NSData>/);
-
-  // NOAA radar layer: off-main-thread decodeQueue, CGImage NSCache, high concurrency, overscan reuse, tight debounce
-  assert.match(overlaySrc, /com\.jaccuweather\.noaa-decode/);
+  // Shared persistent slippy tile disk + memory cache
+  assert.match(overlaySrc, /class SlippyTileDiskCache/);
+  assert.match(overlaySrc, /JaccuweatherTileCache/);
   assert.match(overlaySrc, /NSCache<NSString,\s*CGImage>/);
-  assert.match(overlaySrc, /maxConcurrentPreloads\s*=\s*5/);
-  assert.match(overlaySrc, /maxWMSLongestEdge\s*=\s*1500/);
-  assert.match(overlaySrc, /overscanRect\(/);
-  assert.match(overlaySrc, /deadline:\s*\.now\(\)\s*\+\s*0\.16/);
 
-  // Weather forecast grid controller: spatial cache, heatmap NSCache, +1/+2 pre-render, pre-warm, tight debounce
+  // Satellite cloud overlay: per-tile pyramid renderer, 12 concurrent connections, no composite stitching
+  assert.match(overlaySrc, /class TiledCloudOverlay:\s*NSObject,\s*MKOverlay/);
+  assert.match(overlaySrc, /class TiledCloudRenderer:\s*MKOverlayRenderer/);
+  assert.match(overlaySrc, /httpMaximumConnectionsPerHost\s*=\s*12/);
+  assert.match(overlaySrc, /NSCache<NSString,\s*NSData>/);
+  assert.equal(/compositeCache/.test(overlaySrc), false, 'compositeCache stitching must be deleted');
+
+  // NOAA radar layer: tiled EPSG:3857 256px overlay, off-main-thread decode, no CIContext Gaussian blur
+  assert.match(overlaySrc, /class TiledRadarOverlay:\s*NSObject,\s*MKOverlay/);
+  assert.match(overlaySrc, /class TiledRadarRenderer:\s*MKOverlayRenderer/);
+  assert.match(overlaySrc, /com\.jaccuweather\.noaa-decode/);
+  assert.match(overlaySrc, /TILED=true/);
+  assert.match(overlaySrc, /TileFallbackResolver\.resolve/);
+  assert.match(overlaySrc, /overviewTiles\(forBounds:/);
+  assert.equal(/CIContext|applyingGaussianBlur|maxWMSLongestEdge/.test(overlaySrc), false, 'full-viewport WMS and CIContext blur must be deleted');
+
+  // Weather forecast grid controller: 1.10 overscan, coarse fallback, heatmap NSCache, +1/+2 pre-render
   assert.match(overlaySrc, /SpatialGridCache<WeatherForecastGrid>/);
+  assert.match(overlaySrc, /coarseSpatialCache/);
   assert.match(overlaySrc, /prerenderAdjacentHours/);
-  assert.match(overlaySrc, /deadline:\s*\.now\(\)\s*\+\s*0\.18/);
+  assert.match(overlaySrc, /visibleRegionDidChange/);
   assert.equal(/reloadIgnoringLocalCacheData/.test(overlaySrc), false, 'NOAARadarOverlay.swift must not bypass URLCache');
+
+  // Drag-time prefetch hooked in RadarView.swift
+  assert.match(viewSrc, /func mapViewDidChangeVisibleRegion\(_ mapView: MKMapView\)/);
+  assert.match(viewSrc, /noaa\.visibleRegionDidChange\(\)/);
+  assert.match(viewSrc, /satellite\.visibleRegionDidChange\(map:\s*mapView\)/);
+  assert.match(viewSrc, /weatherController\.visibleRegionDidChange\(map:\s*mapView\)/);
+  assert.match(viewSrc, /windController\.visibleRegionDidChange\(map:\s*mapView,\s*overlayView:\s*windOverlayView\)/);
 
   // WindStreamlineController reuses WeatherForecastGrid without double-fetching
   assert.match(viewSrc, /suppressStandaloneFetch:\s*coordinator\.weatherController\.isFetching/);

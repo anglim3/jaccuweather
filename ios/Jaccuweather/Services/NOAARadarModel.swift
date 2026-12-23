@@ -507,6 +507,310 @@ enum NOAAGetMap {
         }
         return (max(width, 64), max(height, 64))
     }
+
+    static func tileURL(
+        endpoint: URL,
+        layer: String,
+        tile: SlippyTileCoord,
+        time: String?,
+        tilePixels: Int = 256
+    ) -> URL? {
+        let box = tile.epsg3857Box
+        let size = min(512, max(64, tilePixels))
+        func num(_ value: Double) -> String { String(format: "%.2f", value) }
+        var query = [
+            "SERVICE=WMS",
+            "VERSION=1.3.0",
+            "REQUEST=GetMap",
+            "LAYERS=\(layer)",
+            "STYLES=",
+            "CRS=EPSG:3857",
+            "BBOX=\(num(box.minX)),\(num(box.minY)),\(num(box.maxX)),\(num(box.maxY))",
+            "WIDTH=\(size)",
+            "HEIGHT=\(size)",
+            "FORMAT=image/png",
+            "TRANSPARENT=TRUE",
+            "TILED=true"
+        ]
+        if let time, !time.isEmpty {
+            query.append("TIME=\(time)")
+        }
+        let base = endpoint.absoluteString
+        let joiner = base.contains("?") ? "&" : "?"
+        return URL(string: base + joiner + query.joined(separator: "&"))
+    }
+}
+
+struct SlippyTileCoord: Hashable, Equatable, Sendable {
+    let z: Int
+    let x: Int
+    let y: Int
+
+    var gridCount: Int {
+        guard z >= 0 && z <= 22 else { return 1 }
+        return 1 << z
+    }
+
+    var wrappedX: Int {
+        let n = gridCount
+        return ((x % n) + n) % n
+    }
+
+    var isValidY: Bool {
+        y >= 0 && y < gridCount
+    }
+
+    var normalized: SlippyTileCoord {
+        SlippyTileCoord(z: z, x: wrappedX, y: y)
+    }
+
+    func key(prefix: String) -> String {
+        "\(prefix)|\(z)|\(wrappedX)|\(y)"
+    }
+
+    var normalizedRect: (x: Double, y: Double, width: Double, height: Double) {
+        let n = Double(gridCount)
+        let size = 1.0 / n
+        return (x: Double(wrappedX) * size, y: Double(y) * size, width: size, height: size)
+    }
+
+    var epsg3857Box: (minX: Double, minY: Double, maxX: Double, maxY: Double) {
+        let n = Double(gridCount)
+        let span = WebMercator.halfExtent * 2.0
+        let tileMeters = span / n
+        let minX = -WebMercator.halfExtent + Double(wrappedX) * tileMeters
+        let maxX = minX + tileMeters
+        let maxY = WebMercator.halfExtent - Double(y) * tileMeters
+        let minY = maxY - tileMeters
+        return (minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+    }
+
+    var geoBounds: RadarBounds {
+        let n = Double(gridCount)
+        let lonMin = (Double(wrappedX) / n) * 360.0 - 180.0
+        let lonMax = (Double(wrappedX + 1) / n) * 360.0 - 180.0
+        let latMaxRad = atan(sinh(.pi * (1.0 - 2.0 * Double(y) / n)))
+        let latMinRad = atan(sinh(.pi * (1.0 - 2.0 * Double(y + 1) / n)))
+        return RadarBounds(
+            minLat: latMinRad * 180.0 / .pi,
+            maxLat: latMaxRad * 180.0 / .pi,
+            minLon: lonMin,
+            maxLon: lonMax
+        )
+    }
+
+    func parent(at targetZ: Int) -> (coord: SlippyTileCoord, srcX: Double, srcY: Double, srcSize: Double)? {
+        guard targetZ >= 0 && targetZ < z else { return nil }
+        let delta = z - targetZ
+        let factor = 1 << delta
+        let wx = wrappedX
+        let px = wx >> delta
+        let py = y >> delta
+        let srcSize = 1.0 / Double(factor)
+        let srcX = Double(wx - (px << delta)) * srcSize
+        let srcY = Double(y - (py << delta)) * srcSize
+        return (SlippyTileCoord(z: targetZ, x: px, y: py), srcX, srcY, srcSize)
+    }
+
+    func children() -> [SlippyTileCoord] {
+        let cz = z + 1
+        let cx = wrappedX << 1
+        let cy = y << 1
+        return [
+            SlippyTileCoord(z: cz, x: cx, y: cy),
+            SlippyTileCoord(z: cz, x: cx + 1, y: cy),
+            SlippyTileCoord(z: cz, x: cx, y: cy + 1),
+            SlippyTileCoord(z: cz, x: cx + 1, y: cy + 1)
+        ]
+    }
+
+    static func from(latitude: Double, longitude: Double, zoom: Int) -> SlippyTileCoord {
+        let clampedZ = max(0, min(20, zoom))
+        let n = Double(1 << clampedZ)
+        let lat = min(85.05112878, max(-85.05112878, latitude))
+        let lon = NOAAMosaic.normalizeLongitude(longitude)
+        let x = max(0, min((1 << clampedZ) - 1, Int(floor((lon + 180.0) / 360.0 * n))))
+        let latRad = lat * .pi / 180.0
+        let yRaw = (1.0 - log(tan(latRad) + 1.0 / cos(latRad)) / .pi) / 2.0 * n
+        let y = max(0, min((1 << clampedZ) - 1, Int(floor(yRaw))))
+        return SlippyTileCoord(z: clampedZ, x: x, y: y)
+    }
+
+    static func idealZoom(
+        visibleWorldWidth: Double,
+        worldWidth: Double,
+        viewWidthPoints: Double,
+        tilePixels: Double = 256.0,
+        minZoom: Int = 2,
+        maxZoom: Int = 8,
+        bias: Double = -0.35
+    ) -> Int {
+        guard visibleWorldWidth > 1, worldWidth > 1, viewWidthPoints > 1, tilePixels > 1 else {
+            return minZoom
+        }
+        let raw = log2((worldWidth / visibleWorldWidth) * (viewWidthPoints / tilePixels)) + bias
+        return min(maxZoom, max(minZoom, Int(ceil(raw))))
+    }
+
+    static func zoom(
+        forZoomScale zoomScale: Double,
+        worldWidth: Double,
+        tilePixels: Double = 256.0,
+        minZoom: Int = 2,
+        maxZoom: Int = 8,
+        bias: Double = -0.35
+    ) -> Int {
+        guard zoomScale > 0, worldWidth > 1, tilePixels > 1 else {
+            return minZoom
+        }
+        let raw = log2(zoomScale * (worldWidth / tilePixels)) + bias
+        return min(maxZoom, max(minZoom, Int(ceil(raw))))
+    }
+
+    static func tileRange(
+        minX: Double,
+        minY: Double,
+        maxX: Double,
+        maxY: Double,
+        worldWidth: Double,
+        zoom: Int,
+        ringPadding: Int = 0
+    ) -> [SlippyTileCoord] {
+        guard worldWidth > 0 else { return [] }
+        let clampedZ = max(0, min(20, zoom))
+        let n = 1 << clampedZ
+        let tileWorld = worldWidth / Double(n)
+        let pad = max(0, ringPadding)
+        let eps = worldWidth * 1e-9
+
+        let rawX0 = Int(floor(minX / tileWorld)) - pad
+        let rawX1 = Int(floor(max(minX, maxX - eps) / tileWorld)) + pad
+        let rawY0 = max(0, Int(floor(minY / tileWorld)) - pad)
+        let rawY1 = min(n - 1, Int(floor(max(minY, maxY - eps) / tileWorld)) + pad)
+
+        let spanX = min(rawX1 - rawX0 + 1, n)
+        guard spanX > 0, rawY0 <= rawY1 else { return [] }
+
+        var result: [SlippyTileCoord] = []
+        result.reserveCapacity(spanX * (rawY1 - rawY0 + 1))
+        for ty in rawY0...rawY1 {
+            for dx in 0..<spanX {
+                let wx = (((rawX0 + dx) % n) + n) % n
+                result.append(SlippyTileCoord(z: clampedZ, x: wx, y: ty))
+            }
+        }
+        return result
+    }
+
+    static func orderedTiles(
+        visible: [SlippyTileCoord],
+        all: [SlippyTileCoord],
+        centerMapX: Double,
+        centerMapY: Double,
+        worldWidth: Double
+    ) -> [SlippyTileCoord] {
+        let visibleSet = Set(visible)
+        let safeWorld = max(1.0, worldWidth)
+        let normCX = centerMapX / safeWorld
+        let normCY = centerMapY / safeWorld
+
+        func distSq(_ tile: SlippyTileCoord) -> Double {
+            let n = Double(tile.gridCount)
+            let tx = (Double(tile.wrappedX) + 0.5) / n
+            let ty = (Double(tile.y) + 0.5) / n
+            var dx = abs(tx - normCX)
+            if dx > 0.5 { dx = 1.0 - dx }
+            let dy = ty - normCY
+            return dx * dx + dy * dy
+        }
+
+        let sortedVisible = visible.sorted { distSq($0) < distSq($1) }
+        var seen = visibleSet
+        let ring = all.filter { seen.insert($0).inserted }.sorted { distSq($0) < distSq($1) }
+        return sortedVisible + ring
+    }
+
+    static func overviewTiles(forBounds bounds: RadarBounds, zoom: Int = 4) -> [SlippyTileCoord] {
+        let nw = WebMercator.forward(latitude: bounds.maxLat, longitude: bounds.minLon)
+        let se = WebMercator.forward(latitude: bounds.minLat, longitude: bounds.maxLon)
+        let span = WebMercator.halfExtent * 2.0
+        let minX = (nw.x + WebMercator.halfExtent) / span
+        let maxX = (se.x + WebMercator.halfExtent) / span
+        let minY = (WebMercator.halfExtent - nw.y) / span
+        let maxY = (WebMercator.halfExtent - se.y) / span
+        return tileRange(
+            minX: min(minX, maxX),
+            minY: min(minY, maxY),
+            maxX: max(minX, maxX),
+            maxY: max(minY, maxY),
+            worldWidth: 1.0,
+            zoom: zoom,
+            ringPadding: 0
+        )
+    }
+
+    static func intersects(tile: SlippyTileCoord, bounds: RadarBounds) -> Bool {
+        tile.geoBounds.intersects(bounds)
+    }
+}
+
+enum TileCacheTTL {
+    static let liveSeconds: TimeInterval = 120
+    static let maxDiskBytes: Int = 150 * 1024 * 1024
+
+    static func isImmutable(stamp: String) -> Bool {
+        let trimmed = stamp.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        return lower != "default" && lower != "live"
+    }
+
+    static func isFresh(storedAt: Date, stamp: String, now: Date = Date()) -> Bool {
+        if isImmutable(stamp: stamp) { return true }
+        return now.timeIntervalSince(storedAt) <= liveSeconds
+    }
+}
+
+enum TileFallbackResolver {
+    enum Resolution<Image> {
+        case exact(Image)
+        case ancestor(Image, srcX: Double, srcY: Double, srcSize: Double)
+        case children([(image: Image, dstX: Double, dstY: Double, dstSize: Double)])
+    }
+
+    static func resolve<Image>(
+        coord: SlippyTileCoord,
+        minZoom: Int,
+        maxZoom: Int,
+        lookup: (SlippyTileCoord) -> Image?
+    ) -> Resolution<Image>? {
+        if let exact = lookup(coord) {
+            return .exact(exact)
+        }
+        if coord.z > minZoom {
+            for ancestorZ in stride(from: coord.z - 1, through: max(0, minZoom), by: -1) {
+                guard let parent = coord.parent(at: ancestorZ) else { continue }
+                if let img = lookup(parent.coord) {
+                    return .ancestor(img, srcX: parent.srcX, srcY: parent.srcY, srcSize: parent.srcSize)
+                }
+            }
+        }
+        if coord.z < maxZoom {
+            let childCoords = coord.children()
+            var found: [(image: Image, dstX: Double, dstY: Double, dstSize: Double)] = []
+            for (idx, child) in childCoords.enumerated() {
+                if let img = lookup(child) {
+                    let dx = (idx & 1) == 0 ? 0.0 : 0.5
+                    let dy = (idx & 2) == 0 ? 0.0 : 0.5
+                    found.append((image: img, dstX: dx, dstY: dy, dstSize: 0.5))
+                }
+            }
+            if !found.isEmpty {
+                return .children(found)
+            }
+        }
+        return nil
+    }
 }
 
 enum NOAATime {
@@ -3132,9 +3436,12 @@ final class SpatialGridCache<Value> {
         let fetchedAt: Date
     }
 
-    static var defaultOverscanPadding: Double { 0.55 }
+    static var defaultOverscanPadding: Double { 1.10 }
     static var defaultTTL: TimeInterval { 12 * 60 }
-    static var defaultMaxZoomRatio: Double { 3.8 }
+    static var defaultCoarseTTL: TimeInterval { 30 * 60 }
+    static var defaultCoarseOverscanMultiplier: Double { 3.0 }
+    static var defaultMaxZoomRatio: Double { 6.0 }
+    static var defaultFallbackMaxZoomRatio: Double { 14.0 }
 
     private var entries: [Entry] = []
     private var nextID = 1
@@ -3190,6 +3497,46 @@ final class SpatialGridCache<Value> {
         let match = entries.remove(at: idx)
         entries.append(match)
         return match
+    }
+
+    func lookupFallback(
+        forViewport viewport: RadarBounds,
+        now: Date = Date(),
+        maxZoomRatio fallbackZoomRatio: Double = defaultFallbackMaxZoomRatio
+    ) -> Entry? {
+        entries.removeAll { now.timeIntervalSince($0.fetchedAt) > ttl }
+        var bestContainingIndex: Int?
+        var bestContainingArea = Double.greatestFiniteMagnitude
+        var bestOverlapIndex: Int?
+        var bestOverlapArea = 0.0
+
+        for (idx, entry) in entries.enumerated() {
+            if Self.canReuse(
+                cachedBounds: entry.bounds,
+                fetchedAt: entry.fetchedAt,
+                forViewport: viewport,
+                now: now,
+                ttl: ttl,
+                maxZoomRatio: fallbackZoomRatio
+            ) {
+                let area = entry.bounds.areaEstimate
+                if area < bestContainingArea {
+                    bestContainingArea = area
+                    bestContainingIndex = idx
+                }
+                continue
+            }
+            guard entry.bounds.intersects(viewport) else { continue }
+            let latOverlap = max(0, min(entry.bounds.maxLat, viewport.maxLat) - max(entry.bounds.minLat, viewport.minLat))
+            let lonOverlap = max(0, min(entry.bounds.maxLon, viewport.maxLon) - max(entry.bounds.minLon, viewport.minLon))
+            let overlap = latOverlap * lonOverlap
+            if overlap > bestOverlapArea {
+                bestOverlapArea = overlap
+                bestOverlapIndex = idx
+            }
+        }
+        guard let idx = bestContainingIndex ?? bestOverlapIndex else { return nil }
+        return entries[idx]
     }
 
     @discardableResult

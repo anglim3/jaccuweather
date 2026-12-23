@@ -117,27 +117,27 @@ test('GOES GeoColor templates, GIBS XML parsing, and sun geometry', () => {
   }
 });
 
-test('CloudTileProcessor, 3D realistic map, Retina feathered radar, and guardrails', () => {
+test('CloudTileProcessor, 3D realistic map, tiled radar, and guardrails', () => {
   const modelSrc = fs.readFileSync(modelPath, 'utf8');
   const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
   const viewSrc = fs.readFileSync(viewPath, 'utf8');
 
-  // 2.5D cloud processor + 2x upscale + world-locked fBm + volumetric lighting + city-light suppression
+  // 2.5D cloud processor + world-locked fBm + volumetric lighting + city-light suppression + per-tile pyramid
   assert.match(overlaySrc, /enum CloudTileProcessor/);
   assert.match(overlaySrc, /boxBlurPasses/);
   assert.match(overlaySrc, /billowyFBM3/);
-  assert.match(overlaySrc, /upscaleFactor:\s*2/);
+  assert.match(overlaySrc, /cloudScaleFactor\s*=\s*1\.5/);
   assert.match(overlaySrc, /citySuppress/);
   assert.match(overlaySrc, /com\.jaccuweather\.cloud-tile-process/);
-  assert.match(overlaySrc, /class SatelliteCloudOverlay:\s*NSObject,\s*MKOverlay/);
-  assert.match(overlaySrc, /class SatelliteCloudRenderer:\s*MKOverlayRenderer/);
-  assert.match(overlaySrc, /compositeCache:\s*NSCache<NSString,\s*CGImage>/);
-  assert.match(overlaySrc, /maxZoom:\s*mode\.maximumZoom/);
+  assert.match(overlaySrc, /class TiledCloudOverlay:\s*NSObject,\s*MKOverlay/);
+  assert.match(overlaySrc, /class TiledCloudRenderer:\s*MKOverlayRenderer/);
+  assert.match(overlaySrc, /class SlippyTileDiskCache/);
+  assert.match(overlaySrc, /maxZoom:\s*state\.mode\.maximumZoom/);
 
-  // Retina feathered WMS radar
-  assert.match(overlaySrc, /maxWMSLongestEdge\s*=\s*1500/);
-  assert.match(overlaySrc, /applyingGaussianBlur\(sigma:\s*radarFeatherSigma\)/);
-  assert.match(overlaySrc, /clampedToExtent\(\)/);
+  // Tiled slippy radar with CGContext .high interpolation (no CIContext blur overhead)
+  assert.match(overlaySrc, /class TiledRadarOverlay:\s*NSObject,\s*MKOverlay/);
+  assert.match(overlaySrc, /class TiledRadarRenderer:\s*MKOverlayRenderer/);
+  assert.match(overlaySrc, /context\.interpolationQuality\s*=\s*\.high/);
 
   // Default satelliteOpacity and weatherMapOpacity set to 0.50
   assert.match(overlaySrc, /private var opacity:\s*Double\s*=\s*0\.50/);
