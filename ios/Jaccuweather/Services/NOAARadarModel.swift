@@ -626,13 +626,18 @@ struct SlippyTileCoord: Hashable, Equatable, Sendable {
 
     static func from(latitude: Double, longitude: Double, zoom: Int) -> SlippyTileCoord {
         let clampedZ = max(0, min(20, zoom))
+        let maxIdx = (1 << clampedZ) - 1
+        guard latitude.isFinite, longitude.isFinite else {
+            return SlippyTileCoord(z: clampedZ, x: 0, y: 0)
+        }
         let n = Double(1 << clampedZ)
         let lat = min(85.05112878, max(-85.05112878, latitude))
         let lon = NOAAMosaic.normalizeLongitude(longitude)
-        let x = max(0, min((1 << clampedZ) - 1, Int(floor((lon + 180.0) / 360.0 * n))))
+        let xRaw = (lon + 180.0) / 360.0 * n
+        let x = xRaw.isFinite ? Int(min(Double(maxIdx), max(0.0, floor(xRaw)))) : 0
         let latRad = lat * .pi / 180.0
         let yRaw = (1.0 - log(tan(latRad) + 1.0 / cos(latRad)) / .pi) / 2.0 * n
-        let y = max(0, min((1 << clampedZ) - 1, Int(floor(yRaw))))
+        let y = yRaw.isFinite ? Int(min(Double(maxIdx), max(0.0, floor(yRaw)))) : 0
         return SlippyTileCoord(z: clampedZ, x: x, y: y)
     }
 
@@ -645,11 +650,20 @@ struct SlippyTileCoord: Hashable, Equatable, Sendable {
         maxZoom: Int = 8,
         bias: Double = -0.35
     ) -> Int {
-        guard visibleWorldWidth > 1, worldWidth > 1, viewWidthPoints > 1, tilePixels > 1 else {
+        guard visibleWorldWidth.isFinite, worldWidth.isFinite, viewWidthPoints.isFinite, tilePixels.isFinite, bias.isFinite,
+              visibleWorldWidth > 1, worldWidth > 1, viewWidthPoints > 1, tilePixels > 1 else {
             return minZoom
         }
-        let raw = log2((worldWidth / visibleWorldWidth) * (viewWidthPoints / tilePixels)) + bias
-        return min(maxZoom, max(minZoom, Int(ceil(raw))))
+        let ratio = (worldWidth / visibleWorldWidth) * (viewWidthPoints / tilePixels)
+        guard ratio.isFinite, ratio > 0 else {
+            return minZoom
+        }
+        let raw = log2(ratio) + bias
+        guard raw.isFinite else {
+            return minZoom
+        }
+        let clamped = min(Double(maxZoom), max(Double(minZoom), ceil(raw)))
+        return Int(clamped)
     }
 
     static func zoom(
@@ -660,11 +674,64 @@ struct SlippyTileCoord: Hashable, Equatable, Sendable {
         maxZoom: Int = 8,
         bias: Double = -0.35
     ) -> Int {
-        guard zoomScale > 0, worldWidth > 1, tilePixels > 1 else {
+        guard zoomScale.isFinite, worldWidth.isFinite, tilePixels.isFinite, bias.isFinite,
+              zoomScale > 0, worldWidth > 1, tilePixels > 1 else {
             return minZoom
         }
-        let raw = log2(zoomScale * (worldWidth / tilePixels)) + bias
-        return min(maxZoom, max(minZoom, Int(ceil(raw))))
+        let ratio = zoomScale * (worldWidth / tilePixels)
+        guard ratio.isFinite, ratio > 0 else {
+            return minZoom
+        }
+        let raw = log2(ratio) + bias
+        guard raw.isFinite else {
+            return minZoom
+        }
+        let clamped = min(Double(maxZoom), max(Double(minZoom), ceil(raw)))
+        return Int(clamped)
+    }
+
+    static func clampedZoomForTileBudget(
+        minX: Double,
+        minY: Double,
+        maxX: Double,
+        maxY: Double,
+        worldWidth: Double,
+        initialZoom: Int,
+        minZoom: Int,
+        maxTiles: Int = 64
+    ) -> Int {
+        guard minX.isFinite, minY.isFinite, maxX.isFinite, maxY.isFinite,
+              worldWidth.isFinite, worldWidth > 0 else {
+            return minZoom
+        }
+        let budget = max(1, maxTiles)
+        var z = max(minZoom, min(20, initialZoom))
+        let eps = worldWidth * 1e-9
+        while z > minZoom {
+            let n = Double(1 << z)
+            let tileWorld = worldWidth / n
+            guard tileWorld.isFinite, tileWorld > 0 else {
+                z -= 1
+                continue
+            }
+            let fX0 = floor(minX / tileWorld)
+            let fX1 = floor(max(minX, maxX - eps) / tileWorld)
+            let fY0 = floor(minY / tileWorld)
+            let fY1 = floor(max(minY, maxY - eps) / tileWorld)
+            guard fX0.isFinite, fX1.isFinite, fY0.isFinite, fY1.isFinite else {
+                return minZoom
+            }
+            let spanXRaw = fX1 - fX0
+            let spanX = (!spanXRaw.isFinite || spanXRaw >= n) ? n : max(0.0, spanXRaw + 1.0)
+            let y0 = max(0.0, fY0)
+            let y1 = min(n - 1.0, fY1)
+            let spanY = max(0.0, y1 - y0 + 1.0)
+            if spanX * spanY <= Double(budget) {
+                return z
+            }
+            z -= 1
+        }
+        return z
     }
 
     static func tileRange(
@@ -676,26 +743,57 @@ struct SlippyTileCoord: Hashable, Equatable, Sendable {
         zoom: Int,
         ringPadding: Int = 0
     ) -> [SlippyTileCoord] {
-        guard worldWidth > 0 else { return [] }
+        guard minX.isFinite, minY.isFinite, maxX.isFinite, maxY.isFinite,
+              worldWidth.isFinite, worldWidth > 0 else { return [] }
         let clampedZ = max(0, min(20, zoom))
         let n = 1 << clampedZ
-        let tileWorld = worldWidth / Double(n)
+        let nDouble = Double(n)
+        let tileWorld = worldWidth / nDouble
+        guard tileWorld.isFinite, tileWorld > 0 else { return [] }
         let pad = max(0, ringPadding)
+        let padDouble = Double(pad)
         let eps = worldWidth * 1e-9
 
-        let rawX0 = Int(floor(minX / tileWorld)) - pad
-        let rawX1 = Int(floor(max(minX, maxX - eps) / tileWorld)) + pad
-        let rawY0 = max(0, Int(floor(minY / tileWorld)) - pad)
-        let rawY1 = min(n - 1, Int(floor(max(minY, maxY - eps) / tileWorld)) + pad)
+        let fX0 = floor(minX / tileWorld)
+        let fX1 = floor(max(minX, maxX - eps) / tileWorld)
+        let fY0 = floor(minY / tileWorld)
+        let fY1 = floor(max(minY, maxY - eps) / tileWorld)
+        guard fX0.isFinite, fX1.isFinite, fY0.isFinite, fY1.isFinite else { return [] }
 
-        let spanX = min(rawX1 - rawX0 + 1, n)
+        if fY0 - padDouble >= nDouble || fY1 + padDouble < 0 {
+            return []
+        }
+
+        let xDiff = fX1 - fX0
+        let spanX: Int
+        let startX: Int
+        if !xDiff.isFinite || xDiff >= nDouble {
+            spanX = n
+            startX = 0
+        } else {
+            let rawSpan = xDiff + 1.0 + padDouble * 2.0
+            guard rawSpan.isFinite, rawSpan > 0 else { return [] }
+            spanX = rawSpan >= nDouble ? n : Int(rawSpan)
+            if spanX == n {
+                startX = 0
+            } else {
+                let shifted = fX0 - padDouble
+                guard shifted.isFinite else { return [] }
+                let mod = shifted.truncatingRemainder(dividingBy: nDouble)
+                guard mod.isFinite else { return [] }
+                startX = ((Int(mod) % n) + n) % n
+            }
+        }
+
+        let rawY0 = Int(max(0.0, min(nDouble - 1.0, fY0 - padDouble)))
+        let rawY1 = Int(max(0.0, min(nDouble - 1.0, fY1 + padDouble)))
         guard spanX > 0, rawY0 <= rawY1 else { return [] }
 
         var result: [SlippyTileCoord] = []
         result.reserveCapacity(spanX * (rawY1 - rawY0 + 1))
         for ty in rawY0...rawY1 {
             for dx in 0..<spanX {
-                let wx = (((rawX0 + dx) % n) + n) % n
+                let wx = (startX + dx) % n
                 result.append(SlippyTileCoord(z: clampedZ, x: wx, y: ty))
             }
         }

@@ -171,6 +171,53 @@ struct RadarPerfCheck {
         let conusOverview = SlippyTileCoord.overviewTiles(forBounds: RadarBounds(minLat: 20, maxLat: 55, minLon: -130, maxLon: -60), zoom: 4)
         check(conusOverview.count >= 4 && conusOverview.count <= 12, "CONUS z=4 overview count expected 4...12, got \\(conusOverview.count)")
 
+        // Non-finite inputs must never trap in SlippyTileCoord
+        let nonFiniteValues: [Double] = [.nan, .infinity, -.infinity, Double.greatestFiniteMagnitude, -Double.greatestFiniteMagnitude]
+        for v in nonFiniteValues {
+            let iz1 = SlippyTileCoord.idealZoom(visibleWorldWidth: v, worldWidth: 1000, viewWidthPoints: 400, minZoom: 2, maxZoom: 8)
+            check(iz1 >= 2 && iz1 <= 8, "idealZoom visibleWorldWidth=\\(v) out of range: \\(iz1)")
+            let iz2 = SlippyTileCoord.idealZoom(visibleWorldWidth: 100, worldWidth: v, viewWidthPoints: 400, minZoom: 2, maxZoom: 8)
+            check(iz2 >= 2 && iz2 <= 8, "idealZoom worldWidth=\\(v) out of range: \\(iz2)")
+            let iz3 = SlippyTileCoord.idealZoom(visibleWorldWidth: 100, worldWidth: 1000, viewWidthPoints: v, minZoom: 2, maxZoom: 8)
+            check(iz3 >= 2 && iz3 <= 8, "idealZoom viewWidthPoints=\\(v) out of range: \\(iz3)")
+            let zScale = SlippyTileCoord.zoom(forZoomScale: v, worldWidth: 1000, minZoom: 2, maxZoom: 8)
+            check(zScale >= 2 && zScale <= 8, "zoom(forZoomScale: \\(v)) out of range: \\(zScale)")
+            let zWorld = SlippyTileCoord.zoom(forZoomScale: 1.0, worldWidth: v, minZoom: 2, maxZoom: 8)
+            check(zWorld >= 2 && zWorld <= 8, "zoom(worldWidth: \\(v)) out of range: \\(zWorld)")
+            let coord = SlippyTileCoord.from(latitude: v, longitude: v, zoom: 6)
+            check(coord.x >= 0 && coord.x < coord.gridCount && coord.y >= 0 && coord.y < coord.gridCount, "from(\\(v)) out of bounds")
+        }
+        check(SlippyTileCoord.tileRange(minX: .nan, minY: 0, maxX: 100, maxY: 100, worldWidth: 1000, zoom: 4).isEmpty, "tileRange NaN minX")
+        check(SlippyTileCoord.tileRange(minX: 0, minY: -.infinity, maxX: 100, maxY: 100, worldWidth: 1000, zoom: 4).isEmpty, "tileRange -inf minY")
+        check(SlippyTileCoord.tileRange(minX: 0, minY: 0, maxX: .infinity, maxY: 100, worldWidth: 1000, zoom: 4).isEmpty, "tileRange +inf maxX")
+        check(SlippyTileCoord.tileRange(minX: 0, minY: 0, maxX: 100, maxY: 100, worldWidth: .nan, zoom: 4).isEmpty, "tileRange NaN worldWidth")
+        check(SlippyTileCoord.tileRange(minX: 0, minY: 0, maxX: 100, maxY: 100, worldWidth: .infinity, zoom: 4).isEmpty, "tileRange +inf worldWidth")
+        let hugeSpan = SlippyTileCoord.tileRange(minX: -1e100, minY: 0, maxX: 1e100, maxY: 100, worldWidth: 1000, zoom: 4)
+        check(hugeSpan.count <= 16 * 16 && !hugeSpan.isEmpty, "huge finite X span wraps safely without overflow")
+        let offWorldSouth = SlippyTileCoord.tileRange(minX: 0, minY: 1e100, maxX: 100, maxY: 1e100, worldWidth: 1000, zoom: 4)
+        check(offWorldSouth.isEmpty, "off-world south returns empty")
+
+        // Tile budget clamp guarantees <= 64 tiles without allocating huge arrays
+        let clampedZ = SlippyTileCoord.clampedZoomForTileBudget(
+            minX: 0,
+            minY: 0,
+            maxX: 1000,
+            maxY: 1000,
+            worldWidth: 1000,
+            initialZoom: 10,
+            minZoom: 2,
+            maxTiles: 64
+        )
+        check(clampedZ == 3, "full world clamped to 64 tiles expected z=3, got \\(clampedZ)")
+        let budgetedTiles = SlippyTileCoord.tileRange(minX: 0, minY: 0, maxX: 1000, maxY: 1000, worldWidth: 1000, zoom: clampedZ)
+        check(budgetedTiles.count <= 64, "budgeted tiles must be <= 64, got \\(budgetedTiles.count)")
+        check(
+            SlippyTileCoord.clampedZoomForTileBudget(
+                minX: .nan, minY: 0, maxX: 100, maxY: 100, worldWidth: 1000, initialZoom: 8, minZoom: 2, maxTiles: 64
+            ) == 2,
+            "clampedZoomForTileBudget NaN returns minZoom"
+        )
+
         // Tile URL uses TILED=true and 256x256
         let wmsTileURL = NOAAGetMap.tileURL(
             endpoint: NOAAMosaic.conus.endpoint,
@@ -388,4 +435,42 @@ test('radar performance architecture: tiled overlays, disk cache, drag prefetch,
 
   const imports = modelSrc.match(/^import\s+\w+/gm) || [];
   assert.deepEqual(imports, ['import Foundation']);
+});
+
+test('crash, OOM, concurrency, and thread-safety fixes', () => {
+  const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
+
+  // 1. Safe buffer lifetime in CloudTileProcessor (no dangling inout &input / &output pointers)
+  assert.equal(/data:\s*&(input|output)\b/.test(overlaySrc), false, 'CGContext must not receive dangling &input/&output pointers');
+  assert.match(overlaySrc, /input\.withUnsafeMutableBytes\s*\{/);
+  assert.match(overlaySrc, /output\.withUnsafeMutableBytes\s*\{/);
+
+  // 2. Bounded concurrency, autoreleasepool, memory limits, and memory warning observers
+  assert.match(overlaySrc, /com\.jaccuweather\.cloud-tile-process[\s\S]{0,120}maxConcurrentOperationCount\s*=\s*2/);
+  assert.match(overlaySrc, /com\.jaccuweather\.noaa-decode[\s\S]{0,120}maxConcurrentOperationCount\s*=\s*4/);
+  assert.match(overlaySrc, /autoreleasepool\s*\{/);
+  assert.match(overlaySrc, /memoryCountLimit:\s*Int\s*=\s*512/);
+  assert.match(overlaySrc, /memoryCostLimit:\s*Int\s*=\s*48\s*\*\s*1024\s*\*\s*1024/);
+  assert.match(overlaySrc, /rawCache\.countLimit\s*=\s*128[\s\S]{0,80}rawCache\.totalCostLimit\s*=\s*16\s*\*\s*1024\s*\*\s*1024/);
+  assert.match(overlaySrc, /rawImgCache\.countLimit\s*=\s*128[\s\S]{0,80}rawImgCache\.totalCostLimit\s*=\s*24\s*\*\s*1024\s*\*\s*1024/);
+  const memWarningMatches = overlaySrc.match(/didReceiveMemoryWarningNotification/g) || [];
+  assert.ok(memWarningMatches.length >= 3, 'diskCache, satellite, and weather caches must observe memory warnings');
+  assert.match(overlaySrc, /clearRawCaches\(\)/);
+
+  // 3. No prefetchAdjacentStamps or 1-tile ring during active drag; stale zoom cancellation
+  assert.match(overlaySrc, /func visibleRegionDidChange\(\)[\s\S]{0,140}includePrefetch:\s*false/);
+  assert.match(overlaySrc, /func visibleRegionDidChange\(map:\s*MKMapView\)[\s\S]{0,140}includePrefetch:\s*false/);
+  assert.match(overlaySrc, /if includePrefetch\s*\{\s*prefetchAdjacentStamps\(/);
+  const staleZoomMatches = overlaySrc.match(/func cancelStaleZoomWork\(/g) || [];
+  assert.equal(staleZoomMatches.length, 2, 'both NOAARadarLayer and SatelliteTileLayer must cancel stale zoom work');
+
+  // 4. Renderer tile budget cap and safe crop rect clamping
+  const budgetMatches = overlaySrc.match(/clampedZoomForTileBudget\(/g) || [];
+  assert.ok(budgetMatches.length >= 4, 'both renderers and schedulers must clamp zoom for 64-tile budget');
+  assert.match(overlaySrc, /rawCrop\.intersection\(bounds\)/);
+
+  // 5. Thread-safe NSLock snapshot in WeatherHeatmapOverlay / WeatherHeatmapRenderer
+  assert.match(overlaySrc, /class WeatherHeatmapOverlay[\s\S]*private let stateLock = NSLock\(\)/);
+  assert.match(overlaySrc, /func snapshot\(\) -> \(image: CGImage\?, boundingMapRect: MKMapRect\)/);
+  assert.match(overlaySrc, /let snap = overlay\.snapshot\(\)/);
 });
