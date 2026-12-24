@@ -850,6 +850,14 @@ struct SlippyTileCoord: Hashable, Equatable, Sendable {
     static func intersects(tile: SlippyTileCoord, bounds: RadarBounds) -> Bool {
         tile.geoBounds.intersects(bounds)
     }
+
+    static func keepingZooms(targetZ: Int, minZoom: Int, overviewZoom: Int, rendererZoom: Int = 0) -> Set<Int> {
+        var keep: Set<Int> = [targetZ, max(minZoom, targetZ - 1), overviewZoom]
+        if rendererZoom > 0 {
+            keep.insert(rendererZoom)
+        }
+        return keep
+    }
 }
 
 enum TileCacheTTL {
@@ -866,6 +874,103 @@ enum TileCacheTTL {
     static func isFresh(storedAt: Date, stamp: String, now: Date = Date()) -> Bool {
         if isImmutable(stamp: stamp) { return true }
         return now.timeIntervalSince(storedAt) <= liveSeconds
+    }
+}
+
+struct TileFailureBackoff {
+    static let scheduleSeconds: [TimeInterval] = [3, 8, 20, 30]
+    private var entries: [String: (until: Date, attempts: Int)] = [:]
+
+    mutating func recordFailure(forKey key: String, now: Date = Date()) -> TimeInterval {
+        let attempts = (entries[key]?.attempts ?? 0) + 1
+        let idx = min(attempts - 1, Self.scheduleSeconds.count - 1)
+        let delay = Self.scheduleSeconds[idx]
+        entries[key] = (until: now.addingTimeInterval(delay), attempts: attempts)
+        return delay
+    }
+
+    mutating func clear(forKey key: String) {
+        entries.removeValue(forKey: key)
+    }
+
+    mutating func removeAll() {
+        entries.removeAll()
+    }
+
+    func isBackedOff(forKey key: String, now: Date = Date()) -> Bool {
+        guard let entry = entries[key] else { return false }
+        return now < entry.until
+    }
+
+    func attempts(forKey key: String) -> Int {
+        entries[key]?.attempts ?? 0
+    }
+}
+
+final class PinnedOverviewStore<Value> {
+    static var defaultMaxEntries: Int { 24 }
+
+    private let lock = NSLock()
+    private let maxEntries: Int
+    private var entries: [String: (value: Value, storedAt: Date)] = [:]
+    private var order: [String] = []
+
+    init(maxEntries: Int = PinnedOverviewStore.defaultMaxEntries) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    func set(_ value: Value, forKey key: String, storedAt: Date = Date()) {
+        lock.lock()
+        entries[key] = (value: value, storedAt: storedAt)
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+        }
+        order.append(key)
+        while order.count > maxEntries {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+        lock.unlock()
+    }
+
+    func get(forKey key: String) -> (value: Value, storedAt: Date)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[key] else { return nil }
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+            order.append(key)
+        }
+        return entry
+    }
+
+    func removeAll() {
+        lock.lock()
+        entries.removeAll()
+        order.removeAll()
+        lock.unlock()
+    }
+
+    func remove(matchingPrefix prefix: String) {
+        lock.lock()
+        let keys = entries.keys.filter { $0.hasPrefix(prefix) }
+        for key in keys {
+            entries.removeValue(forKey: key)
+        }
+        order.removeAll { $0.hasPrefix(prefix) }
+        lock.unlock()
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.count
+    }
+}
+
+enum TileRendererOpacityGuard {
+    static func shouldUpdate(current: Double, target: Double, epsilon: Double = 0.001) -> Bool {
+        abs(current - target) > epsilon
     }
 }
 

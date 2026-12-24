@@ -8,9 +8,15 @@ final class SlippyTileDiskCache {
     static let shared = SlippyTileDiskCache()
 
     private let memoryCache: NSCache<NSString, CGImage>
+    private let pinnedOverview = PinnedOverviewStore<CGImage>(maxEntries: 24)
     private let stampTimesLock = NSLock()
     private var nonImmutableTimes: [String: Date] = [:]
-    private let ioQueue = DispatchQueue(label: "com.jaccuweather.tile-disk-cache", qos: .utility)
+    private let readQueue = DispatchQueue(
+        label: "com.jaccuweather.tile-disk-read",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+    private let writeQueue = DispatchQueue(label: "com.jaccuweather.tile-disk-write", qos: .utility)
     private let cacheDir: URL
     private let maxDiskBytes: Int
     private var writesSincePrune = 0
@@ -49,31 +55,51 @@ final class SlippyTileDiskCache {
         }
     }
 
-    func memoryImage(forKey key: String, stamp: String, now: Date = Date()) -> CGImage? {
-        guard let img = memoryCache.object(forKey: key as NSString) else { return nil }
-        if TileCacheTTL.isImmutable(stamp: stamp) {
+    func memoryImageForDrawing(forKey key: String) -> CGImage? {
+        if let img = memoryCache.object(forKey: key as NSString) {
             return img
         }
+        return pinnedOverview.get(forKey: key)?.value
+    }
+
+    func memoryImage(forKey key: String, stamp: String, now: Date = Date(), allowStale: Bool = false) -> CGImage? {
+        if allowStale {
+            return memoryImageForDrawing(forKey: key)
+        }
+        let img: CGImage?
+        let pinnedDate: Date?
+        if let mem = memoryCache.object(forKey: key as NSString) {
+            img = mem
+            pinnedDate = nil
+        } else if let pinned = pinnedOverview.get(forKey: key) {
+            img = pinned.value
+            pinnedDate = pinned.storedAt
+        } else {
+            return nil
+        }
+        guard let image = img else { return nil }
+        if TileCacheTTL.isImmutable(stamp: stamp) {
+            return image
+        }
         stampTimesLock.lock()
-        let storedAt = nonImmutableTimes[key]
+        let storedAt = nonImmutableTimes[key] ?? pinnedDate
         stampTimesLock.unlock()
         if let storedAt, TileCacheTTL.isFresh(storedAt: storedAt, stamp: stamp, now: now) {
-            return img
+            return image
         }
-        memoryCache.removeObject(forKey: key as NSString)
-        stampTimesLock.lock()
-        nonImmutableTimes.removeValue(forKey: key)
-        stampTimesLock.unlock()
         return nil
     }
 
     func hasFreshMemoryImage(forKey key: String, stamp: String, now: Date = Date()) -> Bool {
-        memoryImage(forKey: key, stamp: stamp, now: now) != nil
+        memoryImage(forKey: key, stamp: stamp, now: now, allowStale: false) != nil
     }
 
-    func storeMemoryOnly(image: CGImage, forKey key: String, stamp: String, now: Date = Date()) {
+    func storeMemoryOnly(image: CGImage, forKey key: String, stamp: String, now: Date = Date(), pinAsOverview: Bool = false) {
         let cost = max(1, image.bytesPerRow * image.height)
         memoryCache.setObject(image, forKey: key as NSString, cost: cost)
+        if pinAsOverview {
+            pinnedOverview.set(image, forKey: key, storedAt: now)
+        }
         if !TileCacheTTL.isImmutable(stamp: stamp) {
             stampTimesLock.lock()
             nonImmutableTimes[key] = now
@@ -81,10 +107,10 @@ final class SlippyTileDiskCache {
         }
     }
 
-    func store(image: CGImage, pngData: Data? = nil, forKey key: String, stamp: String, now: Date = Date()) {
-        storeMemoryOnly(image: image, forKey: key, stamp: stamp, now: now)
+    func store(image: CGImage, pngData: Data? = nil, forKey key: String, stamp: String, now: Date = Date(), pinAsOverview: Bool = false) {
+        storeMemoryOnly(image: image, forKey: key, stamp: stamp, now: now, pinAsOverview: pinAsOverview)
         let fileURL = fileURL(forKey: key)
-        ioQueue.async { [weak self] in
+        writeQueue.async { [weak self] in
             guard let self else { return }
             guard let bytes = pngData ?? Self.encodePNG(image) else { return }
             try? bytes.write(to: fileURL, options: .atomic)
@@ -96,13 +122,13 @@ final class SlippyTileDiskCache {
         }
     }
 
-    func loadDiskImage(forKey key: String, stamp: String, completion: @escaping (CGImage?) -> Void) {
-        if let mem = memoryImage(forKey: key, stamp: stamp) {
+    func loadDiskImage(forKey key: String, stamp: String, pinAsOverview: Bool = false, completion: @escaping (CGImage?) -> Void) {
+        if let mem = memoryImage(forKey: key, stamp: stamp, allowStale: false) {
             completion(mem)
             return
         }
         let fileURL = fileURL(forKey: key)
-        ioQueue.async { [weak self] in
+        readQueue.async { [weak self] in
             guard let self else {
                 completion(nil)
                 return
@@ -114,7 +140,6 @@ final class SlippyTileDiskCache {
                 return
             }
             guard TileCacheTTL.isFresh(storedAt: modDate, stamp: stamp) else {
-                try? fm.removeItem(at: fileURL)
                 completion(nil)
                 return
             }
@@ -124,14 +149,14 @@ final class SlippyTileDiskCache {
                 completion(nil)
                 return
             }
-            self.storeMemoryOnly(image: image, forKey: key, stamp: stamp, now: modDate)
+            self.storeMemoryOnly(image: image, forKey: key, stamp: stamp, now: modDate, pinAsOverview: pinAsOverview)
             completion(image)
         }
     }
 
     func storeRawData(_ data: Data, forKey key: String) {
         let fileURL = fileURL(forKey: "raw|" + key)
-        ioQueue.async { [weak self] in
+        writeQueue.async { [weak self] in
             guard let self else { return }
             try? data.write(to: fileURL, options: .atomic)
             self.writesSincePrune += 1
@@ -144,7 +169,7 @@ final class SlippyTileDiskCache {
 
     func loadRawData(forKey key: String, stamp: String, completion: @escaping (Data?) -> Void) {
         let fileURL = fileURL(forKey: "raw|" + key)
-        ioQueue.async {
+        readQueue.async {
             let fm = FileManager.default
             guard let attrs = try? fm.attributesOfItem(atPath: fileURL.path),
                   let modDate = attrs[.modificationDate] as? Date else {
@@ -152,13 +177,16 @@ final class SlippyTileDiskCache {
                 return
             }
             guard TileCacheTTL.isFresh(storedAt: modDate, stamp: stamp) else {
-                try? fm.removeItem(at: fileURL)
                 completion(nil)
                 return
             }
             let data = try? Data(contentsOf: fileURL)
             completion(data)
         }
+    }
+
+    func clearPinnedOverview(matchingPrefix prefix: String) {
+        pinnedOverview.remove(matchingPrefix: prefix)
     }
 
     func clearMemory() {
@@ -244,6 +272,13 @@ private func tileMapRect(for tile: SlippyTileCoord) -> MKMapRect {
         width: norm.width * world,
         height: norm.height * world
     )
+}
+
+private func expandedTileMapRect(for tile: SlippyTileCoord) -> MKMapRect {
+    let base = tileMapRect(for: tile)
+    let padX = max(1.0, base.size.width * 0.01)
+    let padY = max(1.0, base.size.height * 0.01)
+    return base.insetBy(dx: -padX, dy: -padY)
 }
 
 private func drawFlippedImage(_ image: CGImage, in rect: CGRect, context: CGContext) {
@@ -338,18 +373,39 @@ final class TiledRadarRenderer: MKOverlayRenderer {
 
         context.saveGState()
         context.interpolationQuality = .high
+        var missingExactTiles: [SlippyTileCoord] = []
         for tile in tiles {
             guard radarLayer.tileIntersectsActiveMosaic(tile) else { continue }
-            guard let resolution = TileFallbackResolver.resolve(
+            var resolution = TileFallbackResolver.resolve(
                 coord: tile,
                 minZoom: NOAARadarLayer.minTileZoom,
                 maxZoom: NOAARadarLayer.maxTileZoom,
-                lookup: { radarLayer.cachedTileImage(for: $0) }
-            ) else { continue }
-            let tileRect = self.rect(for: tileMapRect(for: tile))
-            drawResolvedTile(resolution, in: tileRect, context: context)
+                lookup: { radarLayer.cachedTileImageForDrawing(for: $0) }
+            )
+            if case .exact = resolution {
+                if !radarLayer.hasFreshTileImage(for: tile) {
+                    missingExactTiles.append(tile)
+                }
+            } else {
+                missingExactTiles.append(tile)
+            }
+            if resolution == nil {
+                resolution = TileFallbackResolver.resolve(
+                    coord: tile,
+                    minZoom: NOAARadarLayer.minTileZoom,
+                    maxZoom: NOAARadarLayer.maxTileZoom,
+                    lookup: { radarLayer.cachedPreviousStampTileImageForDrawing(for: $0) }
+                )
+            }
+            if let resolution {
+                let tileRect = self.rect(for: tileMapRect(for: tile))
+                drawResolvedTile(resolution, in: tileRect, context: context)
+            }
         }
         context.restoreGState()
+        if !missingExactTiles.isEmpty {
+            radarLayer.requestTilesFromRenderer(missingExactTiles)
+        }
     }
 }
 
@@ -802,17 +858,30 @@ final class TiledCloudRenderer: MKOverlayRenderer {
 
         context.saveGState()
         context.interpolationQuality = .high
+        var missingExactTiles: [SlippyTileCoord] = []
         for tile in tiles {
-            guard let resolution = TileFallbackResolver.resolve(
+            let resolution = TileFallbackResolver.resolve(
                 coord: tile,
                 minZoom: SatelliteTileLayer.minTileZoom,
                 maxZoom: maxZoom,
-                lookup: { tileLayer.cachedTileImage(for: $0) }
-            ) else { continue }
-            let tileRect = self.rect(for: tileMapRect(for: tile))
-            drawResolvedTile(resolution, in: tileRect, context: context)
+                lookup: { tileLayer.cachedTileImageForDrawing(for: $0) }
+            )
+            if case .exact = resolution {
+                if !tileLayer.hasFreshTileImage(for: tile) {
+                    missingExactTiles.append(tile)
+                }
+            } else {
+                missingExactTiles.append(tile)
+            }
+            if let resolution {
+                let tileRect = self.rect(for: tileMapRect(for: tile))
+                drawResolvedTile(resolution, in: tileRect, context: context)
+            }
         }
         context.restoreGState()
+        if !missingExactTiles.isEmpty {
+            tileLayer.requestTilesFromRenderer(missingExactTiles)
+        }
     }
 }
 
@@ -852,6 +921,11 @@ final class SatelliteTileLayer {
     private var activeState: ActiveState?
     private let stateLock = NSLock()
     private var threadSafeState: ActiveState?
+    private var threadSafeTargetZoom = 0
+    private var threadSafeRendererZoom = 0
+    private let demandLock = NSLock()
+    private var pendingDemandTiles: Set<SlippyTileCoord> = []
+    private var demandFlushScheduled = false
     private var opacity: Double = 0.50
     private var generation = 0
     private var inFlightTasks: [String: (task: URLSessionDataTask, zoom: Int)] = [:]
@@ -859,10 +933,11 @@ final class SatelliteTileLayer {
     private var processingKeys: Set<String> = []
     private var provisionalKeys: Set<String> = []
     private var finalizedKeys: Set<String> = []
-    private var failedKeys: Set<String> = []
+    private var failureBackoff = TileFailureBackoff()
     private var warmedOverviewKeys: Set<String> = []
     private var lastVisibleSet: Set<SlippyTileCoord> = []
     private var lastTargetZoom: Int = 0
+    private var lastRendererZoom: Int = 0
     private var isActivelyDragging = false
     private var memoryWarningObserver: NSObjectProtocol?
     private weak var mapView: MKMapView?
@@ -906,6 +981,14 @@ final class SatelliteTileLayer {
             queue: nil
         ) { [weak self] _ in
             self?.clearRawCaches()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.warmedOverviewKeys.removeAll()
+                self.finalizedKeys.removeAll()
+                self.provisionalKeys.removeAll()
+                guard self.activeState != nil, let map = self.mapView else { return }
+                self.scheduleTiles(on: map, includePrefetch: false)
+            }
         }
     }
 
@@ -924,13 +1007,64 @@ final class SatelliteTileLayer {
         rawImageCache.removeAllObjects()
     }
 
-    fileprivate func cachedTileImage(for tile: SlippyTileCoord) -> CGImage? {
+    fileprivate func cachedTileImageForDrawing(for tile: SlippyTileCoord) -> CGImage? {
         stateLock.lock()
         let state = threadSafeState
         stateLock.unlock()
         guard let state else { return nil }
         let key = tileCacheKey(state: state, tile: tile)
-        return diskCache.memoryImage(forKey: key, stamp: state.stamp)
+        return diskCache.memoryImageForDrawing(forKey: key)
+    }
+
+    fileprivate func hasFreshTileImage(for tile: SlippyTileCoord) -> Bool {
+        stateLock.lock()
+        let state = threadSafeState
+        stateLock.unlock()
+        guard let state else { return false }
+        let key = tileCacheKey(state: state, tile: tile)
+        return diskCache.hasFreshMemoryImage(forKey: key, stamp: state.stamp)
+    }
+
+    fileprivate func requestTilesFromRenderer(_ tiles: [SlippyTileCoord]) {
+        guard !tiles.isEmpty else { return }
+        demandLock.lock()
+        pendingDemandTiles.formUnion(tiles)
+        let shouldSchedule = !demandFlushScheduled
+        if shouldSchedule {
+            demandFlushScheduled = true
+        }
+        demandLock.unlock()
+
+        guard shouldSchedule else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.demandLock.lock()
+            let batch = Array(self.pendingDemandTiles)
+            self.pendingDemandTiles.removeAll()
+            self.demandFlushScheduled = false
+            self.demandLock.unlock()
+            self.fulfillRendererDemand(batch)
+        }
+    }
+
+    private func fulfillRendererDemand(_ tiles: [SlippyTileCoord]) {
+        guard let state = activeState, !tiles.isEmpty else { return }
+        let sunVector = CloudSunGeometry.sunVector(
+            latitude: state.latitude,
+            longitude: state.longitude,
+            date: state.frameDate ?? Date()
+        )
+        let activeGen = generation
+        let capped = Array(tiles.prefix(64))
+        if let maxZ = capped.map(\.z).max() {
+            lastRendererZoom = maxZ
+            stateLock.lock()
+            threadSafeRendererZoom = maxZ
+            stateLock.unlock()
+        }
+        for tile in capped {
+            requestTile(tile, state: state, sunVector: sunVector, generation: activeGen, priority: URLSessionTask.highPriority)
+        }
     }
 
     func sync(
@@ -977,11 +1111,16 @@ final class SatelliteTileLayer {
 
         if changed {
             cancelAllWork()
-            failedKeys.removeAll()
+            failureBackoff.removeAll()
             provisionalKeys.removeAll()
             finalizedKeys.removeAll()
             lastVisibleSet.removeAll()
             lastTargetZoom = 0
+            lastRendererZoom = 0
+            stateLock.lock()
+            threadSafeTargetZoom = 0
+            threadSafeRendererZoom = 0
+            stateLock.unlock()
             if let renderer = map.renderer(for: overlay) as? TiledCloudRenderer {
                 renderer.setNeedsDisplay()
             }
@@ -1005,8 +1144,11 @@ final class SatelliteTileLayer {
     func applyOpacity(_ opacity: Double, on map: MKMapView) {
         self.opacity = opacity
         guard let renderer = map.renderer(for: overlay) as? TiledCloudRenderer else { return }
-        renderer.alpha = CGFloat(opacity)
-        renderer.setNeedsDisplay()
+        let target = CGFloat(opacity)
+        if TileRendererOpacityGuard.shouldUpdate(current: Double(renderer.alpha), target: opacity) {
+            renderer.alpha = target
+            renderer.setNeedsDisplay()
+        }
     }
 
     private func setActiveState(_ next: ActiveState?) {
@@ -1106,9 +1248,18 @@ final class SatelliteTileLayer {
             minZoom: Self.minTileZoom,
             maxTiles: 64
         )
+        let keepZooms = SlippyTileCoord.keepingZooms(
+            targetZ: targetZ,
+            minZoom: Self.minTileZoom,
+            overviewZoom: overviewZ,
+            rendererZoom: lastRendererZoom
+        )
         if lastTargetZoom != 0 && lastTargetZoom != targetZ {
-            cancelStaleZoomWork(keepingZooms: [targetZ, overviewZ])
+            cancelStaleZoomWork(keepingZooms: keepZooms)
         }
+        stateLock.lock()
+        threadSafeTargetZoom = targetZ
+        stateLock.unlock()
 
         let visibleTiles = SlippyTileCoord.tileRange(
             minX: visible.minX,
@@ -1184,7 +1335,7 @@ final class SatelliteTileLayer {
                 return
             }
         }
-        if failedKeys.contains(key) || processingKeys.contains(key) {
+        if failureBackoff.isBackedOff(forKey: key) || processingKeys.contains(key) {
             return
         }
         if let existingTask = inFlightTasks[key]?.task {
@@ -1204,18 +1355,26 @@ final class SatelliteTileLayer {
 
         // Check persistent disk cache before hitting NASA GIBS / IEM
         let overviewZ = min(Self.overviewZoom, state.mode.maximumZoom)
+        let isOverview = tile.z <= overviewZ
         processingKeys.insert(key)
-        diskCache.loadDiskImage(forKey: key, stamp: state.stamp) { [weak self] diskImage in
+        diskCache.loadDiskImage(forKey: key, stamp: state.stamp, pinAsOverview: isOverview) { [weak self] diskImage in
             DispatchQueue.main.async {
                 guard let self, self.generation == activeGen else { return }
                 self.processingKeys.remove(key)
                 if diskImage != nil {
+                    self.failureBackoff.clear(forKey: key)
                     self.finalizedKeys.insert(key)
                     self.provisionalKeys.remove(key)
                     self.invalidateTile(tile)
                     return
                 }
-                if self.lastTargetZoom != 0, tile.z != self.lastTargetZoom, tile.z != overviewZ {
+                let keepZooms = SlippyTileCoord.keepingZooms(
+                    targetZ: self.lastTargetZoom,
+                    minZoom: Self.minTileZoom,
+                    overviewZoom: overviewZ,
+                    rendererZoom: self.lastRendererZoom
+                )
+                if self.lastTargetZoom != 0, !keepZooms.contains(tile.z) {
                     return
                 }
                 self.startNetworkFetch(
@@ -1254,19 +1413,34 @@ final class SatelliteTileLayer {
                 DispatchQueue.main.async {
                     guard let self, self.generation == activeGen else { return }
                     self.inFlightTasks.removeValue(forKey: cacheKey)
-                    self.failedKeys.insert(cacheKey)
+                    _ = self.failureBackoff.recordFailure(forKey: cacheKey)
                 }
                 return
             }
 
             self?.rawTileCache.setObject(data as NSData, forKey: urlKey as NSString, cost: data.count)
+            self?.diskCache.storeRawData(data, forKey: urlKey)
             DispatchQueue.main.async {
                 guard let self, self.generation == activeGen else { return }
                 self.inFlightTasks.removeValue(forKey: cacheKey)
-                if self.lastTargetZoom != 0, tile.z != self.lastTargetZoom, tile.z != overviewZ {
-                    return
-                }
-                self.processRawTile(tile, data: data, urlKey: urlKey, cacheKey: cacheKey, state: state, sunVector: sunVector, generation: activeGen)
+                self.failureBackoff.clear(forKey: cacheKey)
+                let keepZooms = SlippyTileCoord.keepingZooms(
+                    targetZ: self.lastTargetZoom,
+                    minZoom: Self.minTileZoom,
+                    overviewZoom: overviewZ,
+                    rendererZoom: self.lastRendererZoom
+                )
+                let isCurrentZoom = self.lastTargetZoom == 0 || keepZooms.contains(tile.z)
+                self.processRawTile(
+                    tile,
+                    data: data,
+                    urlKey: urlKey,
+                    cacheKey: cacheKey,
+                    state: state,
+                    sunVector: sunVector,
+                    generation: activeGen,
+                    queuePriority: isCurrentZoom ? .normal : .veryLow
+                )
             }
         }
         task.priority = priority
@@ -1281,12 +1455,16 @@ final class SatelliteTileLayer {
         cacheKey: String,
         state: ActiveState,
         sunVector: (dx: Double, dy: Double),
-        generation activeGen: Int
+        generation activeGen: Int,
+        queuePriority: Operation.QueuePriority = .normal
     ) {
         if processingKeys.contains(cacheKey) { return }
         processingKeys.insert(cacheKey)
 
+        let overviewZ = min(Self.overviewZoom, state.mode.maximumZoom)
+        let isOverview = tile.z <= overviewZ
         let op = BlockOperation()
+        op.queuePriority = queuePriority
         op.addExecutionBlock { [weak self, weak op] in
             autoreleasepool {
                 guard let self, let op, !op.isCancelled else {
@@ -1316,7 +1494,7 @@ final class SatelliteTileLayer {
                             self.inFlightOps.removeValue(forKey: cacheKey)
                             self.processingKeys.remove(cacheKey)
                             if rawCG == nil {
-                                self.failedKeys.insert(cacheKey)
+                                _ = self.failureBackoff.recordFailure(forKey: cacheKey)
                             }
                         }
                     }
@@ -1427,9 +1605,9 @@ final class SatelliteTileLayer {
                 }
 
                 if hasAllCardinalNeighbors {
-                    self.diskCache.store(image: processed, forKey: cacheKey, stamp: state.stamp)
+                    self.diskCache.store(image: processed, forKey: cacheKey, stamp: state.stamp, pinAsOverview: isOverview)
                 } else {
-                    self.diskCache.storeMemoryOnly(image: processed, forKey: cacheKey, stamp: state.stamp)
+                    self.diskCache.storeMemoryOnly(image: processed, forKey: cacheKey, stamp: state.stamp, pinAsOverview: isOverview)
                 }
 
                 DispatchQueue.main.async {
@@ -1438,6 +1616,7 @@ final class SatelliteTileLayer {
                         self.inFlightOps.removeValue(forKey: cacheKey)
                         self.processingKeys.remove(cacheKey)
                     }
+                    self.failureBackoff.clear(forKey: cacheKey)
                     if hasAllCardinalNeighbors {
                         self.finalizedKeys.insert(cacheKey)
                         self.provisionalKeys.remove(cacheKey)
@@ -1510,7 +1689,7 @@ final class SatelliteTileLayer {
     private func invalidateTile(_ tile: SlippyTileCoord) {
         guard let map = mapView,
               let renderer = map.renderer(for: overlay) as? TiledCloudRenderer else { return }
-        renderer.setNeedsDisplay(tileMapRect(for: tile))
+        renderer.setNeedsDisplay(expandedTileMapRect(for: tile))
     }
 }
 
@@ -1840,26 +2019,42 @@ final class NOAARadarLayer {
         let mosaic: NOAAMosaic?
         let product: NOAARadarProduct
         let stamp: String
+        let previousStamp: String
         let targetZoom: Int
+        let rendererZoom: Int
     }
 
     private let stateLock = NSLock()
-    private var threadSafeState = RenderState(active: false, mosaic: nil, product: .baseReflectivity, stamp: "", targetZoom: 0)
+    private var threadSafeState = RenderState(
+        active: false,
+        mosaic: nil,
+        product: .baseReflectivity,
+        stamp: "",
+        previousStamp: "",
+        targetZoom: 0,
+        rendererZoom: 0
+    )
+    private let demandLock = NSLock()
+    private var pendingDemandTiles: Set<SlippyTileCoord> = []
+    private var demandFlushScheduled = false
 
     private var mosaic: NOAAMosaic?
     private var product: NOAARadarProduct = .baseReflectivity
     private var stamp = ""
+    private var previousStamp = ""
     private var allStamps: [String] = []
     private var token = ""
     private var active = false
     private var generation = 0
     private var inFlightTasks: [String: (task: URLSessionDataTask, zoom: Int)] = [:]
     private var loadingDiskZooms: [String: Int] = [:]
-    private var failedKeys: Set<String> = []
+    private var failureBackoff = TileFailureBackoff()
     private var warmedOverviewKeys: Set<String> = []
     private var lastVisibleTiles: [SlippyTileCoord] = []
     private var lastTargetZoom = 0
+    private var lastRendererZoom = 0
     private var settledToken = ""
+    private var memoryWarningObserver: NSObjectProtocol?
     private weak var mapView: MKMapView?
     private var opacity: Double = 0.85
 
@@ -1884,22 +2079,93 @@ final class NOAARadarLayer {
         session = URLSession(configuration: configuration)
 
         overlay.radarLayer = self
+
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.warmedOverviewKeys.removeAll()
+                guard self.active, let map = self.mapView else { return }
+                self.scheduleVisibleTiles(on: map, includePrefetch: false)
+            }
+        }
     }
 
     deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
         decodeQueue.cancelAllOperations()
         for entry in inFlightTasks.values {
             entry.task.cancel()
         }
     }
 
-    fileprivate func cachedTileImage(for tile: SlippyTileCoord) -> CGImage? {
+    fileprivate func cachedTileImageForDrawing(for tile: SlippyTileCoord) -> CGImage? {
         stateLock.lock()
         let state = threadSafeState
         stateLock.unlock()
         guard state.active, let mosaic = state.mosaic, !state.stamp.isEmpty else { return nil }
         let key = tileCacheKey(mosaicID: mosaic.id, product: state.product, stamp: state.stamp, tile: tile)
-        return diskCache.memoryImage(forKey: key, stamp: state.stamp)
+        return diskCache.memoryImageForDrawing(forKey: key)
+    }
+
+    fileprivate func hasFreshTileImage(for tile: SlippyTileCoord) -> Bool {
+        stateLock.lock()
+        let state = threadSafeState
+        stateLock.unlock()
+        guard state.active, let mosaic = state.mosaic, !state.stamp.isEmpty else { return false }
+        let key = tileCacheKey(mosaicID: mosaic.id, product: state.product, stamp: state.stamp, tile: tile)
+        return diskCache.hasFreshMemoryImage(forKey: key, stamp: state.stamp)
+    }
+
+    fileprivate func cachedPreviousStampTileImageForDrawing(for tile: SlippyTileCoord) -> CGImage? {
+        stateLock.lock()
+        let state = threadSafeState
+        stateLock.unlock()
+        guard state.active,
+              let mosaic = state.mosaic,
+              !state.previousStamp.isEmpty,
+              state.previousStamp != state.stamp else { return nil }
+        let key = tileCacheKey(mosaicID: mosaic.id, product: state.product, stamp: state.previousStamp, tile: tile)
+        return diskCache.memoryImageForDrawing(forKey: key)
+    }
+
+    fileprivate func requestTilesFromRenderer(_ tiles: [SlippyTileCoord]) {
+        guard !tiles.isEmpty else { return }
+        demandLock.lock()
+        pendingDemandTiles.formUnion(tiles)
+        let shouldSchedule = !demandFlushScheduled
+        if shouldSchedule {
+            demandFlushScheduled = true
+        }
+        demandLock.unlock()
+
+        guard shouldSchedule else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.demandLock.lock()
+            let batch = Array(self.pendingDemandTiles)
+            self.pendingDemandTiles.removeAll()
+            self.demandFlushScheduled = false
+            self.demandLock.unlock()
+            self.fulfillRendererDemand(batch)
+        }
+    }
+
+    private func fulfillRendererDemand(_ tiles: [SlippyTileCoord]) {
+        guard active, let mosaic, !stamp.isEmpty, !tiles.isEmpty else { return }
+        let capped = Array(tiles.prefix(64))
+        if let maxZ = capped.map(\.z).max() {
+            lastRendererZoom = maxZ
+            updateThreadSafeState()
+        }
+        for tile in capped {
+            requestTile(tile, mosaic: mosaic, product: product, targetStamp: stamp, priority: URLSessionTask.highPriority, isActiveStamp: true)
+        }
     }
 
     fileprivate func tileIntersectsActiveMosaic(_ tile: SlippyTileCoord) -> Bool {
@@ -1922,7 +2188,14 @@ final class NOAARadarLayer {
     ) {
         let productOrMosaicChanged = self.mosaic != mosaic || self.product != product
         let stampsChanged = self.allStamps != allStamps
-        let frameChanged = !active || productOrMosaicChanged || self.stamp != stamp
+        let stampChanged = self.stamp != stamp
+        let frameChanged = !active || productOrMosaicChanged || stampChanged
+
+        if productOrMosaicChanged {
+            previousStamp = ""
+        } else if stampChanged && !self.stamp.isEmpty {
+            previousStamp = self.stamp
+        }
 
         active = true
         self.mosaic = mosaic
@@ -1938,7 +2211,9 @@ final class NOAARadarLayer {
 
         if productOrMosaicChanged {
             cancelAllWork()
-            failedKeys.removeAll()
+            failureBackoff.removeAll()
+            lastRendererZoom = 0
+            updateThreadSafeState()
         }
         if frameChanged {
             settledToken = ""
@@ -1953,15 +2228,19 @@ final class NOAARadarLayer {
 
     func applyOpacity(_ opacity: Double, on map: MKMapView) {
         self.opacity = opacity
-        if let renderer = map.renderer(for: overlay) as? TiledRadarRenderer {
-            renderer.alpha = CGFloat(opacity)
+        guard let renderer = map.renderer(for: overlay) as? TiledRadarRenderer else { return }
+        let target = CGFloat(opacity)
+        if TileRendererOpacityGuard.shouldUpdate(current: Double(renderer.alpha), target: opacity) {
+            renderer.alpha = target
             renderer.setNeedsDisplay()
         }
     }
 
     func deactivate(on map: MKMapView?) {
         active = false
+        previousStamp = ""
         lastTargetZoom = 0
+        lastRendererZoom = 0
         updateThreadSafeState()
         cancelAllWork()
         lastVisibleTiles.removeAll()
@@ -1983,7 +2262,15 @@ final class NOAARadarLayer {
 
     private func updateThreadSafeState() {
         stateLock.lock()
-        threadSafeState = RenderState(active: active, mosaic: mosaic, product: product, stamp: stamp, targetZoom: lastTargetZoom)
+        threadSafeState = RenderState(
+            active: active,
+            mosaic: mosaic,
+            product: product,
+            stamp: stamp,
+            previousStamp: previousStamp,
+            targetZoom: lastTargetZoom,
+            rendererZoom: lastRendererZoom
+        )
         stateLock.unlock()
     }
 
@@ -2059,8 +2346,14 @@ final class NOAARadarLayer {
             minZoom: Self.minTileZoom,
             maxTiles: 64
         )
+        let keepZooms = SlippyTileCoord.keepingZooms(
+            targetZ: targetZ,
+            minZoom: Self.minTileZoom,
+            overviewZoom: Self.overviewZoom,
+            rendererZoom: lastRendererZoom
+        )
         if lastTargetZoom != 0 && lastTargetZoom != targetZ {
-            cancelStaleZoomWork(keepingZooms: [targetZ, Self.overviewZoom])
+            cancelStaleZoomWork(keepingZooms: keepZooms)
         }
         lastTargetZoom = targetZ
         updateThreadSafeState()
@@ -2154,7 +2447,7 @@ final class NOAARadarLayer {
         if diskCache.hasFreshMemoryImage(forKey: key, stamp: targetStamp) {
             return
         }
-        if failedKeys.contains(key) || loadingDiskZooms[key] != nil {
+        if failureBackoff.isBackedOff(forKey: key) || loadingDiskZooms[key] != nil {
             return
         }
         if let existing = inFlightTasks[key]?.task {
@@ -2173,19 +2466,27 @@ final class NOAARadarLayer {
         ) else { return }
 
         let activeGen = generation
+        let isOverview = tile.z <= Self.overviewZoom
         loadingDiskZooms[key] = tile.z
-        diskCache.loadDiskImage(forKey: key, stamp: targetStamp) { [weak self] diskImage in
+        diskCache.loadDiskImage(forKey: key, stamp: targetStamp, pinAsOverview: isOverview) { [weak self] diskImage in
             DispatchQueue.main.async {
                 guard let self, self.generation == activeGen, self.active else { return }
                 self.loadingDiskZooms.removeValue(forKey: key)
                 if diskImage != nil {
+                    self.failureBackoff.clear(forKey: key)
                     if isActiveStamp && targetStamp == self.stamp {
                         self.invalidateTile(tile)
                         self.checkSettled(mosaic: mosaic, product: product, visibleTiles: self.lastVisibleTiles)
                     }
                     return
                 }
-                if self.lastTargetZoom != 0, tile.z != self.lastTargetZoom, tile.z != Self.overviewZoom {
+                let keepZooms = SlippyTileCoord.keepingZooms(
+                    targetZ: self.lastTargetZoom,
+                    minZoom: Self.minTileZoom,
+                    overviewZoom: Self.overviewZoom,
+                    rendererZoom: self.lastRendererZoom
+                )
+                if self.lastTargetZoom != 0, !keepZooms.contains(tile.z) {
                     return
                 }
                 self.startNetworkTile(
@@ -2228,7 +2529,7 @@ final class NOAARadarLayer {
                 DispatchQueue.main.async {
                     guard let self, self.generation == activeGen else { return }
                     self.inFlightTasks.removeValue(forKey: key)
-                    self.failedKeys.insert(key)
+                    _ = self.failureBackoff.recordFailure(forKey: key)
                     if isActiveStamp && targetStamp == self.stamp {
                         self.checkSettled(mosaic: mosaic, product: product, visibleTiles: self.lastVisibleTiles)
                     }
@@ -2239,48 +2540,50 @@ final class NOAARadarLayer {
             guard let self else { return }
             self.stateLock.lock()
             let currentZ = self.threadSafeState.targetZoom
-            let stillActive = self.threadSafeState.active
+            let rendererZ = self.threadSafeState.rendererZoom
             self.stateLock.unlock()
-            guard stillActive, currentZ == 0 || tile.z == currentZ || tile.z == Self.overviewZoom else {
-                DispatchQueue.main.async {
-                    guard self.generation == activeGen else { return }
-                    self.inFlightTasks.removeValue(forKey: key)
-                }
-                return
-            }
+            let keepZooms = SlippyTileCoord.keepingZooms(
+                targetZ: currentZ,
+                minZoom: Self.minTileZoom,
+                overviewZoom: Self.overviewZoom,
+                rendererZoom: rendererZ
+            )
+            let isOnZoom = currentZ == 0 || keepZooms.contains(tile.z)
+            let isOverview = tile.z <= Self.overviewZoom
 
-            self.decodeQueue.addOperation { [weak self] in
+            let op = BlockOperation()
+            op.queuePriority = isOnZoom ? .normal : .veryLow
+            op.addExecutionBlock { [weak self] in
                 autoreleasepool {
                     guard let self else { return }
-                    self.stateLock.lock()
-                    let zNow = self.threadSafeState.targetZoom
-                    let activeNow = self.threadSafeState.active
-                    self.stateLock.unlock()
-                    guard activeNow, zNow == 0 || tile.z == zNow || tile.z == Self.overviewZoom else {
-                        DispatchQueue.main.async {
-                            guard self.generation == activeGen else { return }
-                            self.inFlightTasks.removeValue(forKey: key)
-                        }
-                        return
-                    }
                     let decoded = Self.decodeCGImage(from: data)
                     if let decoded {
-                        self.diskCache.store(image: decoded, pngData: data, forKey: key, stamp: targetStamp)
+                        self.diskCache.store(
+                            image: decoded,
+                            pngData: data,
+                            forKey: key,
+                            stamp: targetStamp,
+                            pinAsOverview: isOverview
+                        )
                     }
                     DispatchQueue.main.async {
-                        guard self.generation == activeGen, self.active else { return }
+                        guard self.generation == activeGen else { return }
                         self.inFlightTasks.removeValue(forKey: key)
                         if decoded == nil {
-                            self.failedKeys.insert(key)
-                        } else if isActiveStamp && targetStamp == self.stamp {
-                            self.invalidateTile(tile)
+                            _ = self.failureBackoff.recordFailure(forKey: key)
+                        } else {
+                            self.failureBackoff.clear(forKey: key)
+                            if self.active && isActiveStamp && targetStamp == self.stamp {
+                                self.invalidateTile(tile)
+                            }
                         }
-                        if isActiveStamp && targetStamp == self.stamp {
+                        if self.active && isActiveStamp && targetStamp == self.stamp {
                             self.checkSettled(mosaic: mosaic, product: product, visibleTiles: self.lastVisibleTiles)
                         }
                     }
                 }
             }
+            self.decodeQueue.addOperation(op)
         }
         dataTask.priority = priority
         inFlightTasks[key] = (task: dataTask, zoom: tile.z)
@@ -2296,7 +2599,7 @@ final class NOAARadarLayer {
         }
         let allReady = visibleTiles.allSatisfy { tile in
             let key = tileCacheKey(mosaicID: mosaic.id, product: product, stamp: stamp, tile: tile)
-            return diskCache.hasFreshMemoryImage(forKey: key, stamp: stamp) || failedKeys.contains(key)
+            return diskCache.hasFreshMemoryImage(forKey: key, stamp: stamp) || failureBackoff.isBackedOff(forKey: key)
         }
         if allReady {
             settledToken = token
@@ -2307,7 +2610,7 @@ final class NOAARadarLayer {
     private func invalidateTile(_ tile: SlippyTileCoord) {
         guard let map = mapView,
               let renderer = map.renderer(for: overlay) as? TiledRadarRenderer else { return }
-        renderer.setNeedsDisplay(tileMapRect(for: tile))
+        renderer.setNeedsDisplay(expandedTileMapRect(for: tile))
     }
 
     static func pngData(_ data: Data) -> Data? {
@@ -3279,8 +3582,10 @@ final class WeatherForecastGridController {
 
     func applyOpacity(_ opacity: Double, on map: MKMapView) {
         self.opacity = opacity
-        if let renderer = map.renderer(for: heatmapOverlay) as? WeatherHeatmapRenderer {
-            renderer.alpha = CGFloat(opacity)
+        guard let renderer = map.renderer(for: heatmapOverlay) as? WeatherHeatmapRenderer else { return }
+        let target = CGFloat(opacity)
+        if TileRendererOpacityGuard.shouldUpdate(current: Double(renderer.alpha), target: opacity) {
+            renderer.alpha = target
             renderer.setNeedsDisplay()
         }
     }
@@ -3653,12 +3958,14 @@ final class WeatherForecastGridController {
     }
 
     private func applyHeatmap(image: CGImage, rect: MKMapRect, opacity: Double, on map: MKMapView) {
-        let previous = heatmapOverlay.boundingMapRect
+        let previousSnap = heatmapOverlay.snapshot()
+        let previous = previousSnap.boundingMapRect
         let sameRect = previous.size.width > 1
             && abs(previous.origin.x - rect.origin.x) < 0.5
             && abs(previous.origin.y - rect.origin.y) < 0.5
             && abs(previous.size.width - rect.size.width) < 0.5
             && abs(previous.size.height - rect.size.height) < 0.5
+        let sameImage = previousSnap.image === image
         heatmapOverlay.update(
             image: image,
             boundingMapRect: rect,
@@ -3669,8 +3976,13 @@ final class WeatherForecastGridController {
         if listed {
             if sameRect {
                 if let renderer = map.renderer(for: heatmapOverlay) as? WeatherHeatmapRenderer {
-                    renderer.alpha = CGFloat(opacity)
-                    renderer.setNeedsDisplay()
+                    let alphaChanged = TileRendererOpacityGuard.shouldUpdate(current: Double(renderer.alpha), target: opacity)
+                    if alphaChanged {
+                        renderer.alpha = CGFloat(opacity)
+                    }
+                    if alphaChanged || !sameImage {
+                        renderer.setNeedsDisplay()
+                    }
                 }
                 return
             }

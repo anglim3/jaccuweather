@@ -261,6 +261,49 @@ struct RadarPerfCheck {
         check(TileCacheTTL.isFresh(storedAt: t0, stamp: "default", now: t0.addingTimeInterval(60)), "default frame fresh at 60s")
         check(!TileCacheTTL.isFresh(storedAt: t0, stamp: "default", now: t0.addingTimeInterval(121)), "default frame expires after 120s")
 
+        // 1e. TileFailureBackoff schedule (3s, 8s, 20s, max 30s) and recovery
+        var backoff = TileFailureBackoff()
+        let failKey = "noaa|conus|bref|live|6|18|24"
+        check(!backoff.isBackedOff(forKey: failKey, now: t0), "no backoff before failure")
+        check(backoff.recordFailure(forKey: failKey, now: t0) == 3, "1st failure backoff 3s")
+        check(backoff.isBackedOff(forKey: failKey, now: t0.addingTimeInterval(2.5)), "backed off inside 3s window")
+        check(!backoff.isBackedOff(forKey: failKey, now: t0.addingTimeInterval(3.1)), "recovers after 3s")
+        check(backoff.recordFailure(forKey: failKey, now: t0.addingTimeInterval(4)) == 8, "2nd failure backoff 8s")
+        check(backoff.recordFailure(forKey: failKey, now: t0.addingTimeInterval(13)) == 20, "3rd failure backoff 20s")
+        check(backoff.recordFailure(forKey: failKey, now: t0.addingTimeInterval(35)) == 30, "4th failure backoff capped at 30s")
+        check(backoff.recordFailure(forKey: failKey, now: t0.addingTimeInterval(70)) == 30, "5th failure stays capped at 30s")
+        backoff.clear(forKey: failKey)
+        check(!backoff.isBackedOff(forKey: failKey, now: t0.addingTimeInterval(71)) && backoff.attempts(forKey: failKey) == 0, "clear resets backoff")
+
+        // 1f. PinnedOverviewStore retention and LRU eviction (24 entries)
+        let pinned = PinnedOverviewStore<String>(maxEntries: 24)
+        for i in 0..<24 {
+            pinned.set("tile-\\(i)", forKey: "ov|\\(i)", storedAt: t0.addingTimeInterval(Double(i)))
+        }
+        check(pinned.count == 24, "pinned store holds 24 entries")
+        // Touch ov|0 so ov|1 becomes oldest
+        check(pinned.get(forKey: "ov|0")?.value == "tile-0", "ov|0 retained and refreshed")
+        pinned.set("tile-24", forKey: "ov|24", storedAt: t0.addingTimeInterval(24))
+        check(pinned.count == 24, "pinned store stays bounded at 24")
+        check(pinned.get(forKey: "ov|0") != nil, "recently read ov|0 survives LRU eviction")
+        check(pinned.get(forKey: "ov|1") == nil, "oldest unread ov|1 evicted by LRU")
+        pinned.remove(matchingPrefix: "ov|2")
+        check(pinned.get(forKey: "ov|2") == nil && pinned.get(forKey: "ov|24") == nil, "prefix removal clears matching entries")
+        check(pinned.get(forKey: "ov|0") != nil, "non-matching entry preserved")
+
+        // 1g. keepingZooms retains targetZ, targetZ - 1, overviewZ, and rendererZoom
+        let keep = SlippyTileCoord.keepingZooms(targetZ: 7, minZoom: 2, overviewZoom: 4, rendererZoom: 6)
+        check(keep == Set([7, 6, 4]), "keepingZooms expected {4,6,7}, got \\(keep)")
+        let keepMin = SlippyTileCoord.keepingZooms(targetZ: 2, minZoom: 2, overviewZoom: 4, rendererZoom: 0)
+        check(keepMin == Set([2, 4]), "keepingZooms clamps targetZ-1 at minZoom")
+        let keepMismatch = SlippyTileCoord.keepingZooms(targetZ: 5, minZoom: 2, overviewZoom: 4, rendererZoom: 7)
+        check(keepMismatch.contains(7) && keepMismatch.contains(5) && keepMismatch.contains(4), "keepingZooms includes rendererZoom")
+
+        // 1h. TileRendererOpacityGuard no-op threshold
+        check(!TileRendererOpacityGuard.shouldUpdate(current: 0.50, target: 0.50), "identical opacity skips redraw")
+        check(!TileRendererOpacityGuard.shouldUpdate(current: 0.50, target: 0.5005), "sub-epsilon opacity skips redraw")
+        check(TileRendererOpacityGuard.shouldUpdate(current: 0.50, target: 0.52), "meaningful opacity delta redraws")
+
         // 2. WMS pixel dimension cap (preserves aspect ratio, caps longest edge at 800, min 64)
         let portrait = NOAAGetMap.clampedPixelSize(boundsWidth: 393, boundsHeight: 852, scale: 3)
         check(portrait.height == 800 && portrait.width == 369, "portrait WMS cap expected 369x800, got \\(portrait)")
@@ -473,4 +516,49 @@ test('crash, OOM, concurrency, and thread-safety fixes', () => {
   assert.match(overlaySrc, /class WeatherHeatmapOverlay[\s\S]*private let stateLock = NSLock\(\)/);
   assert.match(overlaySrc, /func snapshot\(\) -> \(image: CGImage\?, boundingMapRect: MKMapRect\)/);
   assert.match(overlaySrc, /let snap = overlay\.snapshot\(\)/);
+});
+
+test('tile reliability: opacity guard, pinned overview, stale-while-revalidate, demand fetching, backoff, split IO queues, and previousStamp', () => {
+  const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
+
+  // 1. applyOpacity no-op guard across all 3 overlay layers
+  const opacityGuards = overlaySrc.match(/TileRendererOpacityGuard\.shouldUpdate\(/g) || [];
+  assert.ok(opacityGuards.length >= 4, 'NOAA, satellite, and weather opacity updates must guard setNeedsDisplay()');
+
+  // 2. Pinned z=4 overview store survives clearMemory() and memory warnings self-heal
+  assert.match(overlaySrc, /private let pinnedOverview = PinnedOverviewStore<CGImage>\(maxEntries:\s*24\)/);
+  const clearMemMatch = overlaySrc.match(/func clearMemory\(\)\s*\{[\s\S]*?\}/);
+  assert.ok(clearMemMatch, 'clearMemory() must exist');
+  assert.equal(/pinnedOverview/.test(clearMemMatch[0]), false, 'clearMemory() must not wipe pinned overview tiles');
+  const warmClears = overlaySrc.match(/self\.warmedOverviewKeys\.removeAll\(\)/g) || [];
+  assert.equal(warmClears.length, 2, 'both NOAA and satellite memory warning handlers must clear warmedOverviewKeys and reload');
+
+  // 3. Stale-while-revalidate: draw path uses memoryImageForDrawing and never deletes expired entries
+  assert.match(overlaySrc, /func memoryImageForDrawing\(forKey key:\s*String\)\s*->\s*CGImage\?/);
+  const memImgMatch = overlaySrc.match(/func memoryImage\(forKey[\s\S]*?\n    \}/);
+  assert.ok(memImgMatch, 'memoryImage(forKey:stamp:now:allowStale:) must exist');
+  assert.equal(/removeObject\(forKey:/.test(memImgMatch[0]), false, 'memoryImage must never evict cached tiles during read');
+
+  // 4. Renderer-driven demand fetching + expanded dirty rect invalidation
+  const demandCalls = overlaySrc.match(/requestTilesFromRenderer\(missingExactTiles\)/g) || [];
+  assert.equal(demandCalls.length, 2, 'both TiledRadarRenderer and TiledCloudRenderer must request missing exact tiles');
+  assert.match(overlaySrc, /private func expandedTileMapRect\(for tile:\s*SlippyTileCoord\)/);
+  const expandedUses = overlaySrc.match(/setNeedsDisplay\(expandedTileMapRect\(for:\s*tile\)\)/g) || [];
+  assert.equal(expandedUses.length, 2, 'both layers must invalidate expanded tile rects');
+
+  // 5. Timed failure backoff replaces permanent failedKeys set
+  assert.equal(/\bfailedKeys\b/.test(overlaySrc), false, 'permanent failedKeys set must be removed');
+  const backoffUses = overlaySrc.match(/TileFailureBackoff\(\)/g) || [];
+  assert.equal(backoffUses.length, 2, 'both NOAA and satellite layers must use TileFailureBackoff');
+
+  // 6. Split readQueue (concurrent .userInitiated) and writeQueue (serial .utility), keepDownloads
+  assert.match(overlaySrc, /com\.jaccuweather\.tile-disk-read[\s\S]{0,120}attributes:\s*\.concurrent/);
+  assert.match(overlaySrc, /com\.jaccuweather\.tile-disk-write/);
+  assert.equal(/private let ioQueue\b/.test(overlaySrc), false, 'single serial ioQueue must be split');
+  const keepZoomUses = overlaySrc.match(/SlippyTileCoord\.keepingZooms\(/g) || [];
+  assert.ok(keepZoomUses.length >= 4, 'both layers must keep targetZ, targetZ-1, overviewZ, and rendererZoom');
+
+  // 7. previousStamp last-resort fallback in NOAARadarLayer / TiledRadarRenderer
+  assert.match(overlaySrc, /private var previousStamp = ""/);
+  assert.match(overlaySrc, /cachedPreviousStampTileImageForDrawing\(for:/);
 });
