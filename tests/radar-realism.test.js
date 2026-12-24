@@ -132,7 +132,8 @@ test('CloudTileProcessor, 3D realistic map, tiled radar, and guardrails', () => 
   assert.match(overlaySrc, /class TiledCloudOverlay:\s*NSObject,\s*MKOverlay/);
   assert.match(overlaySrc, /class TiledCloudRenderer:\s*MKOverlayRenderer/);
   assert.match(overlaySrc, /class SlippyTileDiskCache/);
-  assert.match(overlaySrc, /maxZoom:\s*state\.mode\.maximumZoom/);
+  assert.match(overlaySrc, /zoomTiers\(for:\s*state\.mode\.maximumZoom\)/);
+  assert.match(overlaySrc, /maxZoom:\s*tierMax/);
 
   // Tiled slippy radar with CGContext .high interpolation (no CIContext blur overhead)
   assert.match(overlaySrc, /class TiledRadarOverlay:\s*NSObject,\s*MKOverlay/);

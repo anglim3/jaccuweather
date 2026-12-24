@@ -8,7 +8,7 @@ final class SlippyTileDiskCache {
     static let shared = SlippyTileDiskCache()
 
     private let memoryCache: NSCache<NSString, CGImage>
-    private let pinnedOverview = PinnedOverviewStore<CGImage>(maxEntries: 24)
+    private let pinnedOverview = PinnedOverviewStore<CGImage>(maxEntries: 32)
     private let stampTimesLock = NSLock()
     private var nonImmutableTimes: [String: Date] = [:]
     private let readQueue = DispatchQueue(
@@ -26,7 +26,7 @@ final class SlippyTileDiskCache {
         subdirectory: String = "JaccuweatherTileCache",
         maxDiskBytes: Int = TileCacheTTL.maxDiskBytes,
         memoryCountLimit: Int = 512,
-        memoryCostLimit: Int = 48 * 1024 * 1024
+        memoryCostLimit: Int = 64 * 1024 * 1024
     ) {
         let mem = NSCache<NSString, CGImage>()
         mem.countLimit = memoryCountLimit
@@ -290,6 +290,32 @@ private func drawFlippedImage(_ image: CGImage, in rect: CGRect, context: CGCont
     context.restoreGState()
 }
 
+private func drawAncestorCrop(
+    _ image: CGImage,
+    srcX: Double,
+    srcY: Double,
+    srcSize: Double,
+    in tileRect: CGRect,
+    context: CGContext
+) {
+    guard image.width > 0, image.height > 0,
+          srcX.isFinite, srcY.isFinite, srcSize.isFinite, srcSize > 0 else { return }
+    let w = Double(image.width)
+    let h = Double(image.height)
+    let rawCrop = CGRect(
+        x: srcX * w,
+        y: srcY * h,
+        width: max(1.0, srcSize * w),
+        height: max(1.0, srcSize * h)
+    ).integral
+    let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    let cropRect = rawCrop.intersection(bounds)
+    guard !cropRect.isNull, cropRect.width >= 1, cropRect.height >= 1 else { return }
+    if let cropped = image.cropping(to: cropRect) {
+        drawFlippedImage(cropped, in: tileRect, context: context)
+    }
+}
+
 private func drawResolvedTile(
     _ resolution: TileFallbackResolver.Resolution<CGImage>,
     in tileRect: CGRect,
@@ -299,22 +325,7 @@ private func drawResolvedTile(
     case .exact(let image):
         drawFlippedImage(image, in: tileRect, context: context)
     case .ancestor(let image, let srcX, let srcY, let srcSize):
-        guard image.width > 0, image.height > 0,
-              srcX.isFinite, srcY.isFinite, srcSize.isFinite, srcSize > 0 else { return }
-        let w = Double(image.width)
-        let h = Double(image.height)
-        let rawCrop = CGRect(
-            x: srcX * w,
-            y: srcY * h,
-            width: max(1.0, srcSize * w),
-            height: max(1.0, srcSize * h)
-        ).integral
-        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let cropRect = rawCrop.intersection(bounds)
-        guard !cropRect.isNull, cropRect.width >= 1, cropRect.height >= 1 else { return }
-        if let cropped = image.cropping(to: cropRect) {
-            drawFlippedImage(cropped, in: tileRect, context: context)
-        }
+        drawAncestorCrop(image, srcX: srcX, srcY: srcY, srcSize: srcSize, in: tileRect, context: context)
     case .children(let children):
         for child in children {
             let childRect = CGRect(
@@ -325,6 +336,20 @@ private func drawResolvedTile(
             )
             drawFlippedImage(child.image, in: childRect, context: context)
         }
+    case .composite(let base, let children):
+        drawAncestorCrop(base.image, srcX: base.srcX, srcY: base.srcY, srcSize: base.srcSize, in: tileRect, context: context)
+        context.saveGState()
+        context.setBlendMode(.copy)
+        for child in children {
+            let childRect = CGRect(
+                x: tileRect.minX + child.dstX * tileRect.width,
+                y: tileRect.minY + child.dstY * tileRect.height,
+                width: child.dstSize * tileRect.width,
+                height: child.dstSize * tileRect.height
+            )
+            drawFlippedImage(child.image, in: childRect, context: context)
+        }
+        context.restoreGState()
     }
 }
 
@@ -345,18 +370,19 @@ final class TiledRadarRenderer: MKOverlayRenderer {
         let initialZ = SlippyTileCoord.zoom(
             forZoomScale: Double(zoomScale),
             worldWidth: MKMapSize.world.width,
-            tilePixels: 256.0,
+            tilePixels: Double(NOAARadarLayer.tilePixels),
             minZoom: NOAARadarLayer.minTileZoom,
-            maxZoom: NOAARadarLayer.maxTileZoom,
+            maxZoom: NOAARadarLayer.detailZoom,
             bias: -0.25
         )
-        let targetZ = SlippyTileCoord.clampedZoomForTileBudget(
+        let targetZ = SlippyTileCoord.clampedTierZoom(
             minX: clipped.minX,
             minY: clipped.minY,
             maxX: clipped.maxX,
             maxY: clipped.maxY,
             worldWidth: MKMapSize.world.width,
-            initialZoom: initialZ,
+            rawZoom: initialZ,
+            tiers: NOAARadarLayer.zoomTiers,
             minZoom: NOAARadarLayer.minTileZoom,
             maxTiles: 64
         )
@@ -827,21 +853,24 @@ final class TiledCloudRenderer: MKOverlayRenderer {
         let clipped = mapRect.intersection(.world)
         guard !clipped.isNull, clipped.size.width > 1, clipped.size.height > 1 else { return }
 
+        let tiers = SatelliteTileLayer.zoomTiers(for: maxZoom)
+        let tierMax = tiers.last ?? maxZoom
         let initialZ = SlippyTileCoord.zoom(
             forZoomScale: Double(zoomScale),
             worldWidth: MKMapSize.world.width,
             tilePixels: Double(SatelliteTileLayer.tilePixels),
             minZoom: SatelliteTileLayer.minTileZoom,
-            maxZoom: maxZoom,
+            maxZoom: tierMax,
             bias: -0.35
         )
-        let targetZ = SlippyTileCoord.clampedZoomForTileBudget(
+        let targetZ = SlippyTileCoord.clampedTierZoom(
             minX: clipped.minX,
             minY: clipped.minY,
             maxX: clipped.maxX,
             maxY: clipped.maxY,
             worldWidth: MKMapSize.world.width,
-            initialZoom: initialZ,
+            rawZoom: initialZ,
+            tiers: tiers,
             minZoom: SatelliteTileLayer.minTileZoom,
             maxTiles: 64
         )
@@ -863,7 +892,7 @@ final class TiledCloudRenderer: MKOverlayRenderer {
             let resolution = TileFallbackResolver.resolve(
                 coord: tile,
                 minZoom: SatelliteTileLayer.minTileZoom,
-                maxZoom: maxZoom,
+                maxZoom: tierMax,
                 lookup: { tileLayer.cachedTileImageForDrawing(for: $0) }
             )
             if case .exact = resolution {
@@ -898,6 +927,18 @@ final class SatelliteTileLayer {
     static let minTileZoom = 2
     static let tilePixels = 256
     private static let overviewZoom = 4
+    private static let detailZoom = 6
+
+    static func zoomTiers(for maxZoom: Int) -> [Int] {
+        if maxZoom >= detailZoom {
+            return [overviewZoom, detailZoom]
+        }
+        let low = min(overviewZoom, maxZoom)
+        if low == maxZoom {
+            return [maxZoom]
+        }
+        return [low, maxZoom]
+    }
     private static let tileApronPixels = 16
     private static let cloudScaleFactor = 1.5
     private static let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -1055,7 +1096,19 @@ final class SatelliteTileLayer {
             date: state.frameDate ?? Date()
         )
         let activeGen = generation
-        let capped = Array(tiles.prefix(64))
+        let ordered: [SlippyTileCoord]
+        if let visible = mapView?.visibleMapRect, !visible.isNull, visible.size.width > 1, visible.size.height > 1 {
+            ordered = SlippyTileCoord.orderedTiles(
+                visible: tiles,
+                all: tiles,
+                centerMapX: visible.midX,
+                centerMapY: visible.midY,
+                worldWidth: MKMapSize.world.width
+            )
+        } else {
+            ordered = tiles
+        }
+        let capped = Array(ordered.prefix(64))
         if let maxZ = capped.map(\.z).max() {
             lastRendererZoom = maxZ
             stateLock.lock()
@@ -1227,7 +1280,9 @@ final class SatelliteTileLayer {
         guard !visible.isNull, visible.size.width > 1, visible.size.height > 1 else { return }
 
         isActivelyDragging = !includePrefetch
-        let overviewZ = min(Self.overviewZoom, state.mode.maximumZoom)
+        let tiers = Self.zoomTiers(for: state.mode.maximumZoom)
+        let tierMax = tiers.last ?? state.mode.maximumZoom
+        let overviewZ = tiers.first ?? min(Self.overviewZoom, state.mode.maximumZoom)
 
         let rawTargetZ = SlippyTileCoord.idealZoom(
             visibleWorldWidth: visible.size.width,
@@ -1235,16 +1290,17 @@ final class SatelliteTileLayer {
             viewWidthPoints: Double(map.bounds.width),
             tilePixels: Double(Self.tilePixels),
             minZoom: Self.minTileZoom,
-            maxZoom: state.mode.maximumZoom,
+            maxZoom: tierMax,
             bias: -0.35
         )
-        let targetZ = SlippyTileCoord.clampedZoomForTileBudget(
+        let targetZ = SlippyTileCoord.clampedTierZoom(
             minX: visible.minX,
             minY: visible.minY,
             maxX: visible.maxX,
             maxY: visible.maxY,
             worldWidth: MKMapSize.world.width,
-            initialZoom: rawTargetZ,
+            rawZoom: rawTargetZ,
+            tiers: tiers,
             minZoom: Self.minTileZoom,
             maxTiles: 64
         )
@@ -1252,7 +1308,8 @@ final class SatelliteTileLayer {
             targetZ: targetZ,
             minZoom: Self.minTileZoom,
             overviewZoom: overviewZ,
-            rendererZoom: lastRendererZoom
+            rendererZoom: lastRendererZoom,
+            tiers: tiers
         )
         if lastTargetZoom != 0 && lastTargetZoom != targetZ {
             cancelStaleZoomWork(keepingZooms: keepZooms)
@@ -1368,11 +1425,13 @@ final class SatelliteTileLayer {
                     self.invalidateTile(tile)
                     return
                 }
+                let tiers = Self.zoomTiers(for: state.mode.maximumZoom)
                 let keepZooms = SlippyTileCoord.keepingZooms(
                     targetZ: self.lastTargetZoom,
                     minZoom: Self.minTileZoom,
                     overviewZoom: overviewZ,
-                    rendererZoom: self.lastRendererZoom
+                    rendererZoom: self.lastRendererZoom,
+                    tiers: tiers
                 )
                 if self.lastTargetZoom != 0, !keepZooms.contains(tile.z) {
                     return
@@ -1424,11 +1483,13 @@ final class SatelliteTileLayer {
                 guard let self, self.generation == activeGen else { return }
                 self.inFlightTasks.removeValue(forKey: cacheKey)
                 self.failureBackoff.clear(forKey: cacheKey)
+                let tiers = Self.zoomTiers(for: state.mode.maximumZoom)
                 let keepZooms = SlippyTileCoord.keepingZooms(
                     targetZ: self.lastTargetZoom,
                     minZoom: Self.minTileZoom,
                     overviewZoom: overviewZ,
-                    rendererZoom: self.lastRendererZoom
+                    rendererZoom: self.lastRendererZoom,
+                    tiers: tiers
                 )
                 let isCurrentZoom = self.lastTargetZoom == 0 || keepZooms.contains(tile.z)
                 self.processRawTile(
@@ -1990,8 +2051,8 @@ final class RadarDistanceAnnotationView: MKAnnotationView {
     }
 }
 
-/// Loads NOAA MRMS radar as EPSG:3857 256x256 slippy tiles (`TILED=true`, z=2...8)
-/// backed by a shared memory + persistent disk cache, immediate ancestor/child fallbacks,
+/// Loads NOAA MRMS radar as 2-tier EPSG:3857 512x512 slippy tiles (`TILED=true`, z=4 overview & z=6 native detail)
+/// backed by a shared memory + persistent disk cache, immediate child-first/ancestor fallbacks,
 /// z=4 mosaic overview warm-up, a 1-tile prefetch ring, and adjacent loop stamp prefetching.
 final class NOAARadarLayer {
     let overlay = TiledRadarOverlay()
@@ -1999,10 +2060,12 @@ final class NOAARadarLayer {
     weak var satelliteOverlayProvider: SatelliteTileLayer?
 
     static let minTileZoom = 2
-    static let maxTileZoom = 8
-    static let tilePixels = 256
-    private static let overviewZoom = 4
-    private static let maxAdjacentPrefetchTiles = 20
+    static let maxTileZoom = 6
+    static let tilePixels = 512
+    static let overviewZoom = 4
+    static let detailZoom = 6
+    static let zoomTiers = [overviewZoom, detailZoom]
+    private static let maxAdjacentPrefetchTiles = 12
 
     private let diskCache: SlippyTileDiskCache
     private let session: URLSession
@@ -2158,7 +2221,19 @@ final class NOAARadarLayer {
 
     private func fulfillRendererDemand(_ tiles: [SlippyTileCoord]) {
         guard active, let mosaic, !stamp.isEmpty, !tiles.isEmpty else { return }
-        let capped = Array(tiles.prefix(64))
+        let ordered: [SlippyTileCoord]
+        if let visible = mapView?.visibleMapRect, !visible.isNull, visible.size.width > 1, visible.size.height > 1 {
+            ordered = SlippyTileCoord.orderedTiles(
+                visible: tiles,
+                all: tiles,
+                centerMapX: visible.midX,
+                centerMapY: visible.midY,
+                worldWidth: MKMapSize.world.width
+            )
+        } else {
+            ordered = tiles
+        }
+        let capped = Array(ordered.prefix(64))
         if let maxZ = capped.map(\.z).max() {
             lastRendererZoom = maxZ
             updateThreadSafeState()
@@ -2309,7 +2384,7 @@ final class NOAARadarLayer {
     }
 
     private func tileCacheKey(mosaicID: String, product: NOAARadarProduct, stamp: String, tile: SlippyTileCoord) -> String {
-        "noaa|\(mosaicID)|\(product.rawValue)|\(stamp)|\(tile.z)|\(tile.wrappedX)|\(tile.y)"
+        "noaa512|\(mosaicID)|\(product.rawValue)|\(stamp)|\(tile.z)|\(tile.wrappedX)|\(tile.y)"
     }
 
     private func scheduleVisibleTiles(on map: MKMapView, includePrefetch: Bool) {
@@ -2333,16 +2408,17 @@ final class NOAARadarLayer {
             viewWidthPoints: Double(map.bounds.width),
             tilePixels: Double(Self.tilePixels),
             minZoom: Self.minTileZoom,
-            maxZoom: Self.maxTileZoom,
+            maxZoom: Self.detailZoom,
             bias: -0.25
         )
-        let targetZ = SlippyTileCoord.clampedZoomForTileBudget(
+        let targetZ = SlippyTileCoord.clampedTierZoom(
             minX: visible.minX,
             minY: visible.minY,
             maxX: visible.maxX,
             maxY: visible.maxY,
             worldWidth: MKMapSize.world.width,
-            initialZoom: rawTargetZ,
+            rawZoom: rawTargetZ,
+            tiers: Self.zoomTiers,
             minZoom: Self.minTileZoom,
             maxTiles: 64
         )
@@ -2350,7 +2426,8 @@ final class NOAARadarLayer {
             targetZ: targetZ,
             minZoom: Self.minTileZoom,
             overviewZoom: Self.overviewZoom,
-            rendererZoom: lastRendererZoom
+            rendererZoom: lastRendererZoom,
+            tiers: Self.zoomTiers
         )
         if lastTargetZoom != 0 && lastTargetZoom != targetZ {
             cancelStaleZoomWork(keepingZooms: keepZooms)
@@ -2484,7 +2561,8 @@ final class NOAARadarLayer {
                     targetZ: self.lastTargetZoom,
                     minZoom: Self.minTileZoom,
                     overviewZoom: Self.overviewZoom,
-                    rendererZoom: self.lastRendererZoom
+                    rendererZoom: self.lastRendererZoom,
+                    tiers: Self.zoomTiers
                 )
                 if self.lastTargetZoom != 0, !keepZooms.contains(tile.z) {
                     return
@@ -2546,7 +2624,8 @@ final class NOAARadarLayer {
                 targetZ: currentZ,
                 minZoom: Self.minTileZoom,
                 overviewZoom: Self.overviewZoom,
-                rendererZoom: rendererZ
+                rendererZoom: rendererZ,
+                tiers: Self.zoomTiers
             )
             let isOnZoom = currentZ == 0 || keepZooms.contains(tile.z)
             let isOverview = tile.z <= Self.overviewZoom

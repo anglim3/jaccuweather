@@ -218,7 +218,7 @@ struct RadarPerfCheck {
             "clampedZoomForTileBudget NaN returns minZoom"
         )
 
-        // Tile URL uses TILED=true and 256x256
+        // Tile URL uses TILED=true and supports 256x256 and 512x512
         let wmsTileURL = NOAAGetMap.tileURL(
             endpoint: NOAAMosaic.conus.endpoint,
             layer: NOAAMosaic.conus.id,
@@ -227,14 +227,41 @@ struct RadarPerfCheck {
         )!.absoluteString
         check(wmsTileURL.contains("TILED=true") && wmsTileURL.contains("WIDTH=256") && wmsTileURL.contains("HEIGHT=256"), "WMS tile URL flags")
         check(wmsTileURL.contains("CRS=EPSG:3857") && wmsTileURL.contains("TIME=2026-12-23T12:00:00Z"), "WMS tile CRS & TIME")
+        let wmsTile512 = NOAAGetMap.tileURL(
+            endpoint: NOAAMosaic.conus.endpoint,
+            layer: NOAAMosaic.conus.id,
+            tile: njTile,
+            time: "2026-12-23T12:00:00Z",
+            tilePixels: 512
+        )!.absoluteString
+        check(wmsTile512.contains("TILED=true") && wmsTile512.contains("WIDTH=512") && wmsTile512.contains("HEIGHT=512"), "WMS 512px tile URL flags")
 
-        // 1c. TileFallbackResolver (exact, ancestor, children, miss)
-        let exactRes = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 8) { c in
+        // 1b2. 2-tier zoom snapping ([4, 6]) and budget-aware tier clamping
+        check(SlippyTileCoord.snappedTierZoom(rawZoom: 2, tiers: [4, 6]) == 4, "rawZoom 2 snaps to 4")
+        check(SlippyTileCoord.snappedTierZoom(rawZoom: 4, tiers: [4, 6]) == 4, "rawZoom 4 snaps to 4")
+        check(SlippyTileCoord.snappedTierZoom(rawZoom: 5, tiers: [4, 6]) == 6, "rawZoom 5 snaps to 6")
+        check(SlippyTileCoord.snappedTierZoom(rawZoom: 6, tiers: [4, 6]) == 6, "rawZoom 6 snaps to 6")
+        check(SlippyTileCoord.snappedTierZoom(rawZoom: 8, tiers: [4, 6]) == 6, "rawZoom 8 snaps to 6")
+        check(SlippyTileCoord.snappedTierZoom(rawZoom: 5, tiers: [4, 5]) == 5, "rawZoom 5 in [4,5]")
+        check(SlippyTileCoord.snappedTierZoom(rawZoom: 2, tiers: [3]) == 3, "single tier [3]")
+        let tierClampedMidAtlantic = SlippyTileCoord.clampedTierZoom(
+            minX: 250, minY: 350, maxX: 310, maxY: 410,
+            worldWidth: 1000, rawZoom: 5, tiers: [4, 6], minZoom: 2, maxTiles: 64
+        )
+        check(tierClampedMidAtlantic == 6, "Mid-Atlantic rawZoom 5 clamps to tier 6, got \\(tierClampedMidAtlantic)")
+        let tierClampedWide = SlippyTileCoord.clampedTierZoom(
+            minX: 100, minY: 200, maxX: 400, maxY: 500,
+            worldWidth: 1000, rawZoom: 6, tiers: [4, 6], minZoom: 2, maxTiles: 64
+        )
+        check(tierClampedWide == 4, "Wide region exceeding z=6 64-tile budget snaps down to tier 4 (never 5), got \\(tierClampedWide)")
+
+        // 1c. TileFallbackResolver (exact, children > ancestor, depth-2 z=4->z=6, composite, ancestor, miss)
+        let exactRes = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 6) { c in
             c == njTile ? "exact" : (c == parent1.coord ? "p1" : nil)
         }
         if case .exact(let val) = exactRes { check(val == "exact", "exact resolution") } else { check(false, "expected exact") }
 
-        let ancestorRes = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 8) { c in
+        let ancestorRes = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 6) { c in
             c == parent2.coord ? "p2" : nil
         }
         if case .ancestor(let val, _, _, let sz) = ancestorRes {
@@ -243,14 +270,50 @@ struct RadarPerfCheck {
 
         let childTarget = SlippyTileCoord(z: 5, x: 9, y: 12)
         let childHit = SlippyTileCoord(z: 6, x: 19, y: 24)
-        let childRes = TileFallbackResolver.resolve(coord: childTarget, minZoom: 2, maxZoom: 8) { c in
+        let childRes = TileFallbackResolver.resolve(coord: childTarget, minZoom: 2, maxZoom: 6) { c in
             c == childHit ? "c-ne" : nil
         }
         if case .children(let items) = childRes {
             check(items.count == 1 && items[0].image == "c-ne" && abs(items[0].dstX - 0.5) < 1e-6 && abs(items[0].dstY - 0.0) < 1e-6, "child quadrant resolution")
         } else { check(false, "expected children") }
 
-        let missRes: TileFallbackResolver.Resolution<String>? = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 8) { _ in nil }
+        // Full depth-1 children beat ancestor
+        let allDirectKids = Set(childTarget.children())
+        let fullDirectRes = TileFallbackResolver.resolve(coord: childTarget, minZoom: 2, maxZoom: 6) { c in
+            if allDirectKids.contains(c) { return "kid-\\(c.x)-\\(c.y)" }
+            if c == SlippyTileCoord(z: 4, x: 4, y: 6) { return "blurry-z4" }
+            return nil
+        }
+        if case .children(let items) = fullDirectRes {
+            check(items.count == 4, "full depth-1 children must beat ancestor")
+        } else { check(false, "expected full children over ancestor") }
+
+        // Full depth-2 descendants (16x z=6) satisfy z=4 without ancestor
+        let z4Target = SlippyTileCoord(z: 4, x: 4, y: 6)
+        let fullDepth2Res = TileFallbackResolver.resolve(coord: z4Target, minZoom: 2, maxZoom: 6) { c in
+            if c.z == 6 && c.x >= 16 && c.x < 20 && c.y >= 24 && c.y < 28 {
+                return "z6-\\(c.x)-\\(c.y)"
+            }
+            if c.z == 2 { return "blurry-z2" }
+            return nil
+        }
+        if case .children(let items) = fullDepth2Res {
+            check(items.count == 16 && abs(items[0].dstSize - 0.25) < 1e-6, "full depth-2 children must cover z=4 with 16 tiles")
+        } else { check(false, "expected full depth-2 children") }
+
+        // Partial depth-2 children + ancestor returns .composite (ancestor base + sharp children on top)
+        let partialChildA = SlippyTileCoord(z: 6, x: 18, y: 24)
+        let partialChildB = SlippyTileCoord(z: 6, x: 19, y: 25)
+        let compositeRes = TileFallbackResolver.resolve(coord: z4Target, minZoom: 2, maxZoom: 6) { c in
+            if c == partialChildA || c == partialChildB { return "sharp-z6" }
+            if c == SlippyTileCoord(z: 2, x: 1, y: 1) { return "base-z2" }
+            return nil
+        }
+        if case .composite(let base, let items) = compositeRes {
+            check(base.image == "base-z2" && items.count == 2 && abs(items[0].dstSize - 0.25) < 1e-6, "partial depth-2 + ancestor must composite")
+        } else { check(false, "expected composite fallback") }
+
+        let missRes: TileFallbackResolver.Resolution<String>? = TileFallbackResolver.resolve(coord: njTile, minZoom: 2, maxZoom: 6) { _ in nil }
         check(missRes == nil, "empty cache must resolve nil")
 
         // 1d. TileCacheTTL (immutable timestamped vs 120s live/default)
@@ -275,25 +338,30 @@ struct RadarPerfCheck {
         backoff.clear(forKey: failKey)
         check(!backoff.isBackedOff(forKey: failKey, now: t0.addingTimeInterval(71)) && backoff.attempts(forKey: failKey) == 0, "clear resets backoff")
 
-        // 1f. PinnedOverviewStore retention and LRU eviction (24 entries)
-        let pinned = PinnedOverviewStore<String>(maxEntries: 24)
-        for i in 0..<24 {
+        // 1f. PinnedOverviewStore retention and LRU eviction (default 32 entries)
+        check(PinnedOverviewStore<String>.defaultMaxEntries == 32, "default pinned overview maxEntries must be 32")
+        let pinned = PinnedOverviewStore<String>()
+        for i in 0..<32 {
             pinned.set("tile-\\(i)", forKey: "ov|\\(i)", storedAt: t0.addingTimeInterval(Double(i)))
         }
-        check(pinned.count == 24, "pinned store holds 24 entries")
+        check(pinned.count == 32, "pinned store holds 32 entries")
         // Touch ov|0 so ov|1 becomes oldest
         check(pinned.get(forKey: "ov|0")?.value == "tile-0", "ov|0 retained and refreshed")
-        pinned.set("tile-24", forKey: "ov|24", storedAt: t0.addingTimeInterval(24))
-        check(pinned.count == 24, "pinned store stays bounded at 24")
+        pinned.set("tile-32", forKey: "ov|32", storedAt: t0.addingTimeInterval(32))
+        check(pinned.count == 32, "pinned store stays bounded at 32")
         check(pinned.get(forKey: "ov|0") != nil, "recently read ov|0 survives LRU eviction")
         check(pinned.get(forKey: "ov|1") == nil, "oldest unread ov|1 evicted by LRU")
         pinned.remove(matchingPrefix: "ov|2")
-        check(pinned.get(forKey: "ov|2") == nil && pinned.get(forKey: "ov|24") == nil, "prefix removal clears matching entries")
+        check(pinned.get(forKey: "ov|2") == nil && pinned.get(forKey: "ov|20") == nil, "prefix removal clears matching entries")
         check(pinned.get(forKey: "ov|0") != nil, "non-matching entry preserved")
 
-        // 1g. keepingZooms retains targetZ, targetZ - 1, overviewZ, and rendererZoom
+        // 1g. keepingZooms retains 2-tier [4, 6] without adding intermediate z=5
+        let keepTiers = SlippyTileCoord.keepingZooms(targetZ: 6, minZoom: 2, overviewZoom: 4, rendererZoom: 0, tiers: [4, 6])
+        check(keepTiers == Set([4, 6]), "tier keepingZooms expected {4,6}, got \\(keepTiers)")
+        let keepTiersOverview = SlippyTileCoord.keepingZooms(targetZ: 4, minZoom: 2, overviewZoom: 4, rendererZoom: 0, tiers: [4, 6])
+        check(keepTiersOverview == Set([4, 6]), "overview keepingZooms keeps both 4 and 6")
         let keep = SlippyTileCoord.keepingZooms(targetZ: 7, minZoom: 2, overviewZoom: 4, rendererZoom: 6)
-        check(keep == Set([7, 6, 4]), "keepingZooms expected {4,6,7}, got \\(keep)")
+        check(keep == Set([7, 6, 4]), "legacy keepingZooms expected {4,6,7}, got \\(keep)")
         let keepMin = SlippyTileCoord.keepingZooms(targetZ: 2, minZoom: 2, overviewZoom: 4, rendererZoom: 0)
         check(keepMin == Set([2, 4]), "keepingZooms clamps targetZ-1 at minZoom")
         let keepMismatch = SlippyTileCoord.keepingZooms(targetZ: 5, minZoom: 2, overviewZoom: 4, rendererZoom: 7)
@@ -493,7 +561,7 @@ test('crash, OOM, concurrency, and thread-safety fixes', () => {
   assert.match(overlaySrc, /com\.jaccuweather\.noaa-decode[\s\S]{0,120}maxConcurrentOperationCount\s*=\s*4/);
   assert.match(overlaySrc, /autoreleasepool\s*\{/);
   assert.match(overlaySrc, /memoryCountLimit:\s*Int\s*=\s*512/);
-  assert.match(overlaySrc, /memoryCostLimit:\s*Int\s*=\s*48\s*\*\s*1024\s*\*\s*1024/);
+  assert.match(overlaySrc, /memoryCostLimit:\s*Int\s*=\s*64\s*\*\s*1024\s*\*\s*1024/);
   assert.match(overlaySrc, /rawCache\.countLimit\s*=\s*128[\s\S]{0,80}rawCache\.totalCostLimit\s*=\s*16\s*\*\s*1024\s*\*\s*1024/);
   assert.match(overlaySrc, /rawImgCache\.countLimit\s*=\s*128[\s\S]{0,80}rawImgCache\.totalCostLimit\s*=\s*24\s*\*\s*1024\s*\*\s*1024/);
   const memWarningMatches = overlaySrc.match(/didReceiveMemoryWarningNotification/g) || [];
@@ -508,8 +576,8 @@ test('crash, OOM, concurrency, and thread-safety fixes', () => {
   assert.equal(staleZoomMatches.length, 2, 'both NOAARadarLayer and SatelliteTileLayer must cancel stale zoom work');
 
   // 4. Renderer tile budget cap and safe crop rect clamping
-  const budgetMatches = overlaySrc.match(/clampedZoomForTileBudget\(/g) || [];
-  assert.ok(budgetMatches.length >= 4, 'both renderers and schedulers must clamp zoom for 64-tile budget');
+  const budgetMatches = overlaySrc.match(/clampedTierZoom\(/g) || [];
+  assert.ok(budgetMatches.length >= 4, 'both renderers and schedulers must clamp tier zoom for 64-tile budget');
   assert.match(overlaySrc, /rawCrop\.intersection\(bounds\)/);
 
   // 5. Thread-safe NSLock snapshot in WeatherHeatmapOverlay / WeatherHeatmapRenderer
@@ -526,7 +594,7 @@ test('tile reliability: opacity guard, pinned overview, stale-while-revalidate, 
   assert.ok(opacityGuards.length >= 4, 'NOAA, satellite, and weather opacity updates must guard setNeedsDisplay()');
 
   // 2. Pinned z=4 overview store survives clearMemory() and memory warnings self-heal
-  assert.match(overlaySrc, /private let pinnedOverview = PinnedOverviewStore<CGImage>\(maxEntries:\s*24\)/);
+  assert.match(overlaySrc, /private let pinnedOverview = PinnedOverviewStore<CGImage>\(maxEntries:\s*32\)/);
   const clearMemMatch = overlaySrc.match(/func clearMemory\(\)\s*\{[\s\S]*?\}/);
   assert.ok(clearMemMatch, 'clearMemory() must exist');
   assert.equal(/pinnedOverview/.test(clearMemMatch[0]), false, 'clearMemory() must not wipe pinned overview tiles');
@@ -561,4 +629,32 @@ test('tile reliability: opacity guard, pinned overview, stale-while-revalidate, 
   // 7. previousStamp last-resort fallback in NOAARadarLayer / TiledRadarRenderer
   assert.match(overlaySrc, /private var previousStamp = ""/);
   assert.match(overlaySrc, /cachedPreviousStampTileImageForDrawing\(for:/);
+});
+
+test('2-tier 512px radar, 2-tier clouds, composite fallback, and center-first demand', () => {
+  const overlaySrc = fs.readFileSync(overlayPath, 'utf8');
+
+  // 1. NOAA 2-tier [4, 6] at 512x512 with bumped cache key prefix and smaller adjacent stamp cap
+  assert.match(overlaySrc, /class NOAARadarLayer[\s\S]{0,600}static let maxTileZoom = 6/);
+  assert.match(overlaySrc, /class NOAARadarLayer[\s\S]{0,600}static let tilePixels = 512/);
+  assert.match(overlaySrc, /class NOAARadarLayer[\s\S]{0,600}static let overviewZoom = 4/);
+  assert.match(overlaySrc, /class NOAARadarLayer[\s\S]{0,600}static let detailZoom = 6/);
+  assert.match(overlaySrc, /class NOAARadarLayer[\s\S]{0,600}static let zoomTiers = \[overviewZoom, detailZoom\]/);
+  assert.match(overlaySrc, /maxAdjacentPrefetchTiles = 12/);
+  assert.match(overlaySrc, /"noaa512\|/);
+  assert.equal(/"noaa\|\\\(mosaicID\)/.test(overlaySrc), false, 'old 256px noaa| cache prefix must be replaced with noaa512|');
+
+  // 2. TiledRadarRenderer uses NOAARadarLayer.tilePixels (512)
+  assert.match(overlaySrc, /tilePixels:\s*Double\(NOAARadarLayer\.tilePixels\)/);
+
+  // 3. Satellite 2-tier helper
+  assert.match(overlaySrc, /static func zoomTiers\(for maxZoom:\s*Int\) -> \[Int\]/);
+
+  // 4. Composite draw path uses .copy blend mode so blurry ancestor never ghosts beneath transparent children
+  assert.match(overlaySrc, /case \.composite\(let base, let children\):/);
+  assert.match(overlaySrc, /context\.setBlendMode\(\.copy\)/);
+
+  // 5. Both fulfillRendererDemand implementations sort center-first via orderedTiles
+  const demandOrdered = overlaySrc.match(/private func fulfillRendererDemand\(_ tiles:\s*\[SlippyTileCoord\]\)[\s\S]{0,600}SlippyTileCoord\.orderedTiles\(/g) || [];
+  assert.equal(demandOrdered.length, 2, 'both radar and satellite fulfillRendererDemand must sort center-first');
 });

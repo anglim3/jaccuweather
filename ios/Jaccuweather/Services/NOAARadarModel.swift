@@ -851,7 +851,56 @@ struct SlippyTileCoord: Hashable, Equatable, Sendable {
         tile.geoBounds.intersects(bounds)
     }
 
-    static func keepingZooms(targetZ: Int, minZoom: Int, overviewZoom: Int, rendererZoom: Int = 0) -> Set<Int> {
+    static func snappedTierZoom(rawZoom: Int, tiers: [Int]) -> Int {
+        guard !tiers.isEmpty else { return rawZoom }
+        let sorted = tiers.sorted()
+        return sorted.first(where: { $0 >= rawZoom }) ?? sorted[sorted.count - 1]
+    }
+
+    static func clampedTierZoom(
+        minX: Double,
+        minY: Double,
+        maxX: Double,
+        maxY: Double,
+        worldWidth: Double,
+        rawZoom: Int,
+        tiers: [Int],
+        minZoom: Int,
+        maxTiles: Int = 64
+    ) -> Int {
+        let sorted = tiers.sorted()
+        let snapped = snappedTierZoom(rawZoom: rawZoom, tiers: sorted)
+        let budgetZ = clampedZoomForTileBudget(
+            minX: minX,
+            minY: minY,
+            maxX: maxX,
+            maxY: maxY,
+            worldWidth: worldWidth,
+            initialZoom: snapped,
+            minZoom: minZoom,
+            maxTiles: maxTiles
+        )
+        if budgetZ >= snapped || sorted.isEmpty {
+            return snapped
+        }
+        return sorted.last(where: { $0 <= budgetZ }) ?? budgetZ
+    }
+
+    static func keepingZooms(
+        targetZ: Int,
+        minZoom: Int,
+        overviewZoom: Int,
+        rendererZoom: Int = 0,
+        tiers: [Int] = []
+    ) -> Set<Int> {
+        if !tiers.isEmpty {
+            var keep = Set(tiers)
+            keep.insert(targetZ)
+            if rendererZoom > 0 {
+                keep.insert(rendererZoom)
+            }
+            return keep
+        }
         var keep: Set<Int> = [targetZ, max(minZoom, targetZ - 1), overviewZoom]
         if rendererZoom > 0 {
             keep.insert(rendererZoom)
@@ -908,7 +957,7 @@ struct TileFailureBackoff {
 }
 
 final class PinnedOverviewStore<Value> {
-    static var defaultMaxEntries: Int { 24 }
+    static var defaultMaxEntries: Int { 32 }
 
     private let lock = NSLock()
     private let maxEntries: Int
@@ -975,10 +1024,18 @@ enum TileRendererOpacityGuard {
 }
 
 enum TileFallbackResolver {
+    struct AncestorTile<Image> {
+        let image: Image
+        let srcX: Double
+        let srcY: Double
+        let srcSize: Double
+    }
+
     enum Resolution<Image> {
         case exact(Image)
         case ancestor(Image, srcX: Double, srcY: Double, srcSize: Double)
         case children([(image: Image, dstX: Double, dstY: Double, dstSize: Double)])
+        case composite(base: AncestorTile<Image>, children: [(image: Image, dstX: Double, dstY: Double, dstSize: Double)])
     }
 
     static func resolve<Image>(
@@ -990,27 +1047,75 @@ enum TileFallbackResolver {
         if let exact = lookup(coord) {
             return .exact(exact)
         }
+
+        // Prefer sharper descendant tiles (depth 1, then depth 2 so z=4 reuses z=6).
+        var bestPartial: [(image: Image, dstX: Double, dstY: Double, dstSize: Double)]?
+        var bestCoverage = 0.0
+        if coord.z < maxZoom {
+            let maxDepth = min(2, maxZoom - coord.z)
+            for depth in 1...maxDepth {
+                let gridSide = 1 << depth
+                let expectedCount = gridSide * gridSide
+                let cellSize = 1.0 / Double(gridSide)
+                let baseX = coord.wrappedX << depth
+                let baseY = coord.y << depth
+                let targetZ = coord.z + depth
+                var found: [(image: Image, dstX: Double, dstY: Double, dstSize: Double)] = []
+                for dy in 0..<gridSide {
+                    for dx in 0..<gridSide {
+                        let desc = SlippyTileCoord(z: targetZ, x: baseX + dx, y: baseY + dy)
+                        if let img = lookup(desc) {
+                            found.append((
+                                image: img,
+                                dstX: Double(dx) * cellSize,
+                                dstY: Double(dy) * cellSize,
+                                dstSize: cellSize
+                            ))
+                        }
+                    }
+                }
+                if found.count == expectedCount {
+                    return .children(found)
+                }
+                if !found.isEmpty {
+                    let coverage = Double(found.count) / Double(expectedCount)
+                    if coverage > bestCoverage {
+                        bestCoverage = coverage
+                        bestPartial = found
+                    }
+                }
+            }
+        }
+
+        var closestAncestor: AncestorTile<Image>?
         if coord.z > minZoom {
             for ancestorZ in stride(from: coord.z - 1, through: max(0, minZoom), by: -1) {
                 guard let parent = coord.parent(at: ancestorZ) else { continue }
                 if let img = lookup(parent.coord) {
-                    return .ancestor(img, srcX: parent.srcX, srcY: parent.srcY, srcSize: parent.srcSize)
+                    closestAncestor = AncestorTile(
+                        image: img,
+                        srcX: parent.srcX,
+                        srcY: parent.srcY,
+                        srcSize: parent.srcSize
+                    )
+                    break
                 }
             }
         }
-        if coord.z < maxZoom {
-            let childCoords = coord.children()
-            var found: [(image: Image, dstX: Double, dstY: Double, dstSize: Double)] = []
-            for (idx, child) in childCoords.enumerated() {
-                if let img = lookup(child) {
-                    let dx = (idx & 1) == 0 ? 0.0 : 0.5
-                    let dy = (idx & 2) == 0 ? 0.0 : 0.5
-                    found.append((image: img, dstX: dx, dstY: dy, dstSize: 0.5))
-                }
+
+        if let bestPartial {
+            if let closestAncestor {
+                return .composite(base: closestAncestor, children: bestPartial)
             }
-            if !found.isEmpty {
-                return .children(found)
-            }
+            return .children(bestPartial)
+        }
+        if let closestAncestor {
+            return .ancestor(
+                closestAncestor.image,
+                srcX: closestAncestor.srcX,
+                srcY: closestAncestor.srcY,
+                srcSize: closestAncestor.srcSize
+            )
         }
         return nil
     }
