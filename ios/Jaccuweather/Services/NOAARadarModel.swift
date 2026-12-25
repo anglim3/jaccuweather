@@ -4009,3 +4009,319 @@ enum WeatherHeatmapPixelBuffer {
         return Data(pixels)
     }
 }
+
+// MARK: - Santa
+
+/// The Santa layer is offered on December 24 and 25 and hidden the rest of the year.
+enum SantaSeason {
+    static func isActive(at date: Date, timeZone: TimeZone = .current) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parts = calendar.dateComponents([.month, .day], from: date)
+        return parts.month == 12 && (parts.day == 24 || parts.day == 25)
+    }
+
+    static var isDemoLaunch: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-demoSanta")
+        #else
+        return false
+        #endif
+    }
+
+    /// Debug builds can pass `-santaDate 2026-12-26T12:00:00Z` to move the clock.
+    private static let clockOffset: TimeInterval = {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let flag = arguments.firstIndex(of: "-santaDate"),
+           arguments.indices.contains(flag + 1),
+           let date = SantaFeed.date(arguments[flag + 1]) {
+            return date.timeIntervalSinceNow
+        }
+        #endif
+        return 0
+    }()
+
+    static var now: Date { Date().addingTimeInterval(clockOffset) }
+}
+
+struct SantaStop: Equatable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let coordinate: GeoCoordinate
+    let arrival: Date
+
+    /// "Brasília, Brazil" becomes "Brasília".
+    var shortName: String {
+        name.split(separator: ",").first.map(String.init) ?? name
+    }
+}
+
+struct SantaSample: Equatable, Sendable {
+    let time: Date
+    let position: [Double]
+    let velocity: [Double]
+}
+
+struct SantaRoute: Equatable, Sendable {
+    let takeoff: Date
+    let landing: Date
+    let stops: [SantaStop]
+    let totalGifts: Double
+}
+
+struct SantaFlight: Equatable, Sendable {
+    enum Phase: Equatable {
+        case waiting
+        case flying
+        case home
+    }
+
+    static let northPole = GeoCoordinate(latitude: 90, longitude: 0)
+
+    let route: SantaRoute
+    let samples: [SantaSample]
+    let refreshAfter: Date
+
+    func phase(at date: Date) -> Phase {
+        if date < route.takeoff { return .waiting }
+        return date < route.landing ? .flying : .home
+    }
+
+    func lastStop(at date: Date) -> SantaStop? {
+        route.stops.last { $0.arrival <= date }
+    }
+
+    func nextStop(at date: Date) -> SantaStop? {
+        route.stops.first { $0.arrival > date }
+    }
+
+    /// The stop closest to a place. Skips the launch point and the satellite flyby.
+    func closestStop(to place: GeoCoordinate) -> SantaStop? {
+        route.stops
+            .filter { $0.arrival < route.landing && !$0.name.hasPrefix("North Pole") && !$0.name.contains("Satellite") }
+            .min {
+                RadarGeoMath.distanceKilometers(from: place, to: $0.coordinate)
+                    < RadarGeoMath.distanceKilometers(from: place, to: $1.coordinate)
+            }
+    }
+
+    func giftsDelivered(at date: Date) -> Double {
+        let length = route.landing.timeIntervalSince(route.takeoff)
+        guard length > 0 else { return 0 }
+        let fraction = date.timeIntervalSince(route.takeoff) / length
+        return route.totalGifts * min(1, max(0, fraction))
+    }
+
+    /// Nil when the loaded samples do not cover the date, so the map never shows a made-up position.
+    func position(at date: Date) -> GeoCoordinate? {
+        guard phase(at: date) == .flying else { return Self.northPole }
+        guard let upper = samples.firstIndex(where: { $0.time >= date }) else { return nil }
+        if samples[upper].time == date { return SantaFeed.geodetic(samples[upper].position) }
+        guard upper > 0 else { return nil }
+        let a = samples[upper - 1]
+        let b = samples[upper]
+        let h = b.time.timeIntervalSince(a.time)
+        let s = date.timeIntervalSince(a.time) / h
+        let s2 = s * s
+        let s3 = s2 * s
+        let point = (0..<3).map { axis in
+            (2 * s3 - 3 * s2 + 1) * a.position[axis]
+                + (s3 - 2 * s2 + s) * h * a.velocity[axis]
+                + (3 * s2 - 2 * s3) * b.position[axis]
+                + (s3 - s2) * h * b.velocity[axis]
+        }
+        return SantaFeed.geodetic(point)
+    }
+
+    /// Stops already visited, in order.
+    func visitedPath(at date: Date) -> [GeoCoordinate] {
+        route.stops.filter { $0.arrival <= date }.map(\.coordinate)
+    }
+
+    /// The hop in progress, following the flight samples where they are loaded.
+    func currentLeg(at date: Date) -> [GeoCoordinate] {
+        guard phase(at: date) == .flying,
+              let last = lastStop(at: date),
+              let next = nextStop(at: date) else { return [] }
+        let flown = samples
+            .filter { $0.time > last.arrival && $0.time < next.arrival }
+            .map { SantaFeed.geodetic($0.position) }
+        return [last.coordinate] + flown + [next.coordinate]
+    }
+
+    /// Cuts a path where it crosses the 180th meridian so it does not draw across the whole map.
+    static func splitAtDateLine(_ path: [GeoCoordinate]) -> [[GeoCoordinate]] {
+        guard var previous = path.first else { return [] }
+        var pieces: [[GeoCoordinate]] = []
+        var current = [previous]
+        for point in path.dropFirst() {
+            let delta = point.longitude - previous.longitude
+            if abs(delta) > 180 {
+                let edge: Double = previous.longitude >= 0 ? 180 : -180
+                let unwrapped = point.longitude + (delta > 0 ? -360 : 360)
+                let span = unwrapped - previous.longitude
+                let fraction = span == 0 ? 0 : (edge - previous.longitude) / span
+                let latitude = previous.latitude + (point.latitude - previous.latitude) * fraction
+                current.append(GeoCoordinate(latitude: latitude, longitude: edge))
+                pieces.append(current)
+                current = [GeoCoordinate(latitude: latitude, longitude: -edge)]
+            }
+            current.append(point)
+            previous = point
+        }
+        pieces.append(current)
+        return pieces.filter { $0.count >= 2 }
+    }
+}
+
+/// Reads the route files behind NORAD's public Santa map. Each file is CZML inside a script callback.
+enum SantaFeed {
+    enum FeedError: Error {
+        case unreadable
+        case notCurrent
+    }
+
+    struct FileEntry: Equatable {
+        let start: Date
+        let end: Date
+        let name: String
+    }
+
+    private static let host = "https://route.noradsanta.org/"
+
+    /// Pass the loaded route on refresh so only the current 15 minutes are downloaded again.
+    static func load(at now: Date, route knownRoute: SantaRoute?) async throws -> SantaFlight {
+        let files = try manifest(await fetch("Santa.js"))
+        guard let current = files.first(where: { $0.start <= now && now < $0.end }),
+              let last = files.last else { throw FeedError.unreadable }
+
+        let currentData = try await fetch(current.name)
+        let route: SantaRoute
+        if let knownRoute {
+            route = knownRoute
+        } else {
+            // The last file lists every stop of the night.
+            route = try self.route(last.name == current.name ? currentData : await fetch(last.name))
+        }
+        guard abs(route.takeoff.timeIntervalSince(now)) < 3 * 86_400 else { throw FeedError.notCurrent }
+        return SantaFlight(route: route, samples: try samples(currentData), refreshAfter: current.end)
+    }
+
+    private static func fetch(_ name: String) async throws -> Data {
+        guard let url = URL(string: host + name) else { throw FeedError.unreadable }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue("SantaMap/1.0", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw FeedError.unreadable }
+        return data
+    }
+
+    static func manifest(_ data: Data) throws -> [FileEntry] {
+        let files = try elements(data)
+            .compactMap { $0["document"] as? [[String: Any]] }
+            .joined()
+            .compactMap { entry -> FileEntry? in
+                guard let name = entry["string"] as? String,
+                      name.range(of: "^[A-Za-z0-9_-]+\\.js$", options: .regularExpression) != nil,
+                      let span = interval(entry["interval"]) else { return nil }
+                return FileEntry(start: span.start, end: span.end, name: name)
+            }
+        guard !files.isEmpty else { throw FeedError.unreadable }
+        return files.sorted { $0.start < $1.start }
+    }
+
+    static func route(_ data: Data) throws -> SantaRoute {
+        let all = try elements(data)
+        guard let flight = interval(all.first { $0["id"] as? String == "Santa" }?["availability"]) else {
+            throw FeedError.unreadable
+        }
+
+        var stops = all.compactMap { element -> SantaStop? in
+            guard let id = (element["id"] as? String).flatMap({ Int($0) }),
+                  let name = element["name"] as? String,
+                  let position = (element["position"] as? [String: Any])?["cartesian"] as? [Double],
+                  position.count == 3,
+                  let shows = (element["billboard"] as? [String: Any])?["show"] as? [[String: Any]],
+                  let visible = shows.first(where: { $0["boolean"] as? Bool == true }),
+                  let arrival = interval(visible["interval"])?.start else { return nil }
+            return SantaStop(id: id, name: name, coordinate: geodetic(position), arrival: arrival)
+        }
+        guard !stops.isEmpty else { throw FeedError.unreadable }
+        stops.sort { $0.arrival < $1.arrival }
+        stops.append(SantaStop(
+            id: (stops.map(\.id).max() ?? 0) + 1,
+            name: "North Pole",
+            coordinate: SantaFlight.northPole,
+            arrival: flight.end
+        ))
+
+        let gifts = (all.first { $0["id"] as? String == "route" }?["presents"] as? [[String: Any]] ?? [])
+            .compactMap { ($0["number"] as? [Double])?.last ?? $0["number"] as? Double }
+            .max() ?? 0
+        return SantaRoute(takeoff: flight.start, landing: flight.end, stops: stops, totalGifts: gifts)
+    }
+
+    static func samples(_ data: Data) throws -> [SantaSample] {
+        guard let position = try elements(data).first(where: { $0["id"] as? String == "Santa" })?["position"] as? [String: Any],
+              let epoch = (position["epoch"] as? String).flatMap(date),
+              let values = position["cartesianVelocity"] as? [Double],
+              !values.isEmpty, values.count % 7 == 0 else { throw FeedError.unreadable }
+        return stride(from: 0, to: values.count, by: 7).map { i in
+            SantaSample(
+                time: epoch.addingTimeInterval(values[i]),
+                position: Array(values[(i + 1)...(i + 3)]),
+                velocity: Array(values[(i + 4)...(i + 6)])
+            )
+        }
+    }
+
+    private static func elements(_ data: Data) throws -> [[String: Any]] {
+        guard let open = data.firstIndex(of: UInt8(ascii: "(")),
+              let close = data.lastIndex(of: UInt8(ascii: ")")), open < close,
+              let list = try? JSONSerialization.jsonObject(with: data[(open + 1)..<close]) as? [[String: Any]] else {
+            throw FeedError.unreadable
+        }
+        return list
+    }
+
+    private static func interval(_ value: Any?) -> (start: Date, end: Date)? {
+        guard let parts = (value as? String)?.split(separator: "/"), parts.count == 2,
+              let start = date(String(parts[0])), let end = date(String(parts[1])) else { return nil }
+        return (start, end)
+    }
+
+    /// The feed uses year 0000, hour 24, and up to 13 fractional digits, which ISO8601DateFormatter rejects.
+    static func date(_ text: String) -> Date? {
+        guard text.hasSuffix("Z") else { return nil }
+        let halves = text.dropLast().split(separator: "T")
+        guard halves.count == 2 else { return nil }
+        let day = halves[0].split(separator: "-").compactMap { Int($0) }
+        let clock = halves[1].split(separator: ":").compactMap { Double($0) }
+        guard day.count == 3, clock.count == 3,
+              (1...12).contains(day[1]), (1...31).contains(day[2]) else { return nil }
+        // Days since 1970-01-01 in the Gregorian calendar, counting years from March.
+        let year = day[1] <= 2 ? day[0] - 1 : day[0]
+        let era = (year >= 0 ? year : year - 399) / 400
+        let yearOfEra = year - era * 400
+        let dayOfYear = (153 * ((day[1] + 9) % 12) + 2) / 5 + day[2] - 1
+        let days = era * 146_097 + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719_468
+        return Date(timeIntervalSince1970: Double(days) * 86_400 + clock[0] * 3_600 + clock[1] * 60 + clock[2])
+    }
+
+    /// Earth-centered meters to WGS84 latitude and longitude.
+    static func geodetic(_ point: [Double]) -> GeoCoordinate {
+        let a = 6_378_137.0
+        let b = 6_356_752.314245
+        let p = hypot(point[0], point[1])
+        let theta = atan2(point[2] * a, p * b)
+        let latitude = atan2(
+            point[2] + (a * a - b * b) / b * pow(sin(theta), 3),
+            p - (a * a - b * b) / a * pow(cos(theta), 3)
+        )
+        return GeoCoordinate(
+            latitude: latitude * 180 / .pi,
+            longitude: atan2(point[1], point[0]) * 180 / .pi
+        )
+    }
+}

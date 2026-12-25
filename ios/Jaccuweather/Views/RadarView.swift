@@ -63,6 +63,13 @@ struct RadarView: View {
     @State private var distancePin: RadarDistancePin?
     @State private var inspectorFetchToken = 0
 
+    @State private var santaInSeason = SantaSeason.isDemoLaunch || SantaSeason.isActive(at: SantaSeason.now)
+    @State private var santaEnabled = SantaSeason.isDemoLaunch
+    @State private var santaFlight: SantaFlight?
+    @State private var santaFailed = false
+    @State private var santaRetryToken = 0
+    @State private var santaFocusToken = SantaSeason.isDemoLaunch ? 1 : 0
+
     private var coordinateKey: String {
         "\(model.coordinate.latitude),\(model.coordinate.longitude)"
     }
@@ -168,6 +175,7 @@ struct RadarView: View {
             || windEnabled
             || weatherMapLayer != .none
             || isobarsEnabled
+            || santaEnabled
     }
 
     private var demoBounds: RadarBounds? {
@@ -242,6 +250,8 @@ struct RadarView: View {
                 alertsRevision: alertsRevision,
                 recenterToken: recenterToken,
                 distancePin: distancePin,
+                santaFlight: santaEnabled ? santaFlight : nil,
+                santaFocusToken: santaFocusToken,
                 onTilesSettled: { token in
                     if token == settleToken { tilesSettled = true }
                 },
@@ -316,6 +326,24 @@ struct RadarView: View {
                     )
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
+                } else if santaEnabled {
+                    SantaCard(
+                        flight: santaFlight,
+                        failed: santaFailed,
+                        place: GeoCoordinate(
+                            latitude: model.coordinate.latitude,
+                            longitude: model.coordinate.longitude
+                        ),
+                        placeName: model.locationName,
+                        useMetric: useMetricDistance,
+                        theme: theme,
+                        timeText: Self.timeFormatter(utcOffset: model.weather?.utcOffset ?? 0).string(from:),
+                        onFind: { santaFocusToken += 1 },
+                        onRetry: { santaRetryToken += 1 },
+                        onClose: { setSantaEnabled(false) }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
                 }
 
                 bottomDock
@@ -357,6 +385,9 @@ struct RadarView: View {
             )
         }
         .task { await refreshLoop() }
+        .task(id: SantaTaskKey(active: isActive, enabled: santaEnabled, retry: santaRetryToken)) {
+            await santaLoop()
+        }
         .onChange(of: isActive) { _, active in
             if active {
                 Task {
@@ -620,6 +651,22 @@ struct RadarView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(is3DPitchEnabled ? "Switch to 2D top-down view" : "Switch to 3D tilted view")
+
+            if santaInSeason {
+                Button {
+                    setSantaEnabled(!santaEnabled)
+                } label: {
+                    SantaHatIcon(size: 24)
+                        .frame(width: 40, height: 40)
+                        .background(floatingGlassBackground(cornerRadius: 12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(santaEnabled ? theme.accent.opacity(0.75) : theme.cardStroke, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(santaEnabled ? "Hide Santa" : "Track Santa")
+            }
 
             if alertsEnabled && !visibleAlerts.isEmpty {
                 Button {
@@ -1059,6 +1106,35 @@ struct RadarView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if santaInSeason {
+                        VStack(alignment: .leading, spacing: 8) {
+                            SectionEyebrow(title: "Christmas")
+                            HStack(spacing: 10) {
+                                SantaHatIcon(size: 26)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Santa Tracker")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(theme.text)
+                                    Text("Live from NORAD Tracks Santa")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.muted)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(get: { santaEnabled }, set: setSantaEnabled))
+                                    .labelsHidden()
+                                    .tint(theme.accent)
+                                    .accessibilityLabel("Santa Tracker")
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(theme.stat, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(theme.statStroke, lineWidth: 1)
+                            )
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             SectionEyebrow(title: "Weather Maps · 48h Global")
@@ -1823,6 +1899,49 @@ struct RadarView: View {
         ("50k+", Color(red: 239 / 255, green: 68 / 255, blue: 68 / 255))
     ]
 
+    private struct SantaTaskKey: Equatable {
+        let active: Bool
+        let enabled: Bool
+        let retry: Int
+    }
+
+    private func setSantaEnabled(_ enabled: Bool) {
+        guard santaEnabled != enabled else { return }
+        santaEnabled = enabled
+        if enabled {
+            distancePin = nil
+            santaFocusToken += 1
+        } else {
+            recenterToken += 1
+        }
+    }
+
+    private func santaLoop() async {
+        while isActive && !Task.isCancelled {
+            let now = SantaSeason.now
+            let inSeason = SantaSeason.isDemoLaunch || SantaSeason.isActive(at: now)
+            if santaInSeason != inSeason { santaInSeason = inSeason }
+            guard inSeason else {
+                setSantaEnabled(false)
+                santaFlight = nil
+                try? await Task.sleep(for: .seconds(60))
+                continue
+            }
+            var wait = 5.0
+            if santaEnabled, santaFlight.map({ now >= $0.refreshAfter }) ?? true {
+                santaFailed = false
+                do {
+                    santaFlight = try await SantaFeed.load(at: now, route: santaFlight?.route)
+                } catch {
+                    if Task.isCancelled { return }
+                    santaFailed = true
+                    wait = 30
+                }
+            }
+            try? await Task.sleep(for: .seconds(wait))
+        }
+    }
+
     private func refreshLoop() async {
         async let noaaTask: Void = refreshNOAA(resetToLatest: false)
         async let alertsTask: Void = refreshAlertsIfNeeded(force: true)
@@ -2127,6 +2246,212 @@ private struct PointInspectorCard: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(theme.statStroke, lineWidth: 1)
         )
+    }
+}
+
+private struct SantaHatIcon: View {
+    let size: CGFloat
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            context.withCGContext { SantaArt.drawHat(in: $0, size: canvasSize.width) }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct SantaCard: View {
+    let flight: SantaFlight?
+    let failed: Bool
+    let place: GeoCoordinate
+    let placeName: String
+    let useMetric: Bool
+    let theme: JWPalette
+    let timeText: (Date) -> String
+    let onFind: () -> Void
+    let onRetry: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let flight {
+                let closest = flight.closestStop(to: place)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    content(flight, closest: closest, now: SantaSeason.now)
+                }
+            } else {
+                header(
+                    title: failed ? "Santa is hidden by clouds" : "Looking for Santa",
+                    detail: failed ? "NORAD's map did not load." : "Checking with NORAD…",
+                    countdown: nil
+                )
+            }
+            HStack(spacing: 10) {
+                if flight != nil {
+                    action("Find Santa", perform: onFind)
+                } else if failed {
+                    action("Try Again", perform: onRetry)
+                }
+                Spacer(minLength: 0)
+                Text("NORAD Tracks Santa")
+                    .font(.caption2)
+                    .foregroundStyle(theme.faint)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.ultraThinMaterial).opacity(0.45)
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(theme.background.opacity(0.88))
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(theme.card.opacity(0.35))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(theme.cardStroke, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+    }
+
+    @ViewBuilder
+    private func content(_ flight: SantaFlight, closest: SantaStop?, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch flight.phase(at: now) {
+            case .waiting:
+                header(
+                    title: "Santa is loading the sleigh",
+                    detail: "Takeoff from the North Pole at \(timeText(flight.route.takeoff))",
+                    countdown: Self.countdown(to: flight.route.takeoff, from: now)
+                )
+            case .flying:
+                header(
+                    title: "Next stop: \(flight.nextStop(at: now)?.shortName ?? "North Pole")",
+                    detail: flyingDetail(flight, closest: closest, now: now),
+                    countdown: flight.nextStop(at: now).map { Self.countdown(to: $0.arrival, from: now) }
+                )
+            case .home:
+                header(
+                    title: "Santa is back at the North Pole",
+                    detail: "Every gift is delivered. Merry Christmas!",
+                    countdown: nil
+                )
+            }
+
+            HStack(spacing: 6) {
+                if let closest {
+                    tile(
+                        "Near you at \(timeText(closest.arrival))",
+                        closest.arrival > now ? Self.countdown(to: closest.arrival, from: now) : "Visited",
+                        closest.shortName
+                    )
+                }
+                distanceTile(flight.position(at: now))
+                tile("Gifts", Self.giftText(flight.giftsDelivered(at: now)), "delivered")
+            }
+        }
+    }
+
+    private func flyingDetail(_ flight: SantaFlight, closest: SantaStop?, now: Date) -> String {
+        if let closest {
+            let wait = closest.arrival.timeIntervalSince(now)
+            if wait > 0, wait < 30 * 60 { return "Santa is close. Time for bed!" }
+            if wait <= 0, wait > -10 * 60 { return "Santa just visited \(closest.shortName)!" }
+        }
+        return "Last seen in \(flight.lastStop(at: now)?.name ?? "North Pole")"
+    }
+
+    private func distanceTile(_ position: GeoCoordinate?) -> some View {
+        guard let position else { return tile("Distance", "--", "from \(placeName)") }
+        let km = RadarGeoMath.distanceKilometers(from: place, to: position)
+        let value = Int((useMetric ? km : km * RadarGeoMath.kmToMiles).rounded())
+        let bearing = RadarGeoMath.compassBearing16(
+            degrees: RadarGeoMath.initialBearingDegrees(from: place, to: position)
+        )
+        return tile("Distance", "\(value.formatted()) \(useMetric ? "km" : "mi")", "\(bearing) of \(placeName)")
+    }
+
+    private func header(title: String, detail: String, countdown: String?) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            SantaHatIcon(size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(theme.text)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(theme.muted)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            Spacer(minLength: 4)
+            if let countdown {
+                Text(countdown)
+                    .font(.title3.weight(.bold).monospacedDigit())
+                    .foregroundStyle(theme.gold)
+                    .fixedSize()
+            }
+            Button(action: onClose) {
+                Text(verbatim: "×")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(theme.muted)
+                    .frame(width: 26, height: 26)
+                    .background(theme.stat, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hide Santa")
+        }
+    }
+
+    private func tile(_ label: String, _ value: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(theme.muted)
+            Text(value)
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(theme.text)
+            Text(detail)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(theme.faint)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58, alignment: .leading)
+        .background(theme.stat, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(theme.statStroke, lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    private func action(_ title: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.text)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(theme.glassStrong, in: Capsule())
+                .overlay(Capsule().stroke(theme.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    static func countdown(to date: Date, from now: Date) -> String {
+        let seconds = max(0, Int(date.timeIntervalSince(now).rounded(.up)))
+        if seconds >= 3_600 { return "\(seconds / 3_600)h \(seconds % 3_600 / 60)m" }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    static func giftText(_ count: Double) -> String {
+        count >= 1_000_000_000
+            ? String(format: "%.3f billion", count / 1_000_000_000)
+            : Int(count).formatted()
     }
 }
 
@@ -2698,6 +3023,8 @@ struct RadarMapView: UIViewRepresentable {
     let alertsRevision: Int
     let recenterToken: Int
     let distancePin: RadarDistancePin?
+    let santaFlight: SantaFlight?
+    let santaFocusToken: Int
     let onTilesSettled: (String) -> Void
     let onWeatherGridUpdated: (WeatherForecastGrid?) -> Void
     let onRegionChange: (RadarBounds) -> Void
@@ -2927,6 +3254,8 @@ struct RadarMapView: UIViewRepresentable {
             coordinator.lastTropicalKey = tropicalKey
         }
 
+        coordinator.santa.sync(flight: santaFlight, active: isActive, focusToken: santaFocusToken, on: map)
+
         if abs(coordinator.radarOpacity - radarOpacity) > 0.001 {
             coordinator.radarOpacity = radarOpacity
             coordinator.noaa.applyOpacity(radarOpacity, on: map)
@@ -3009,6 +3338,7 @@ struct RadarMapView: UIViewRepresentable {
         let isobarController = IsobarOverlayController()
         let windOverlayView = WindStreamlineOverlayView()
         let windController = WindStreamlineController()
+        let santa = SantaMapController()
         var onTilesSettled: ((String) -> Void)?
         var onWeatherGridUpdated: ((WeatherForecastGrid?) -> Void)?
         var onRegionChange: ((RadarBounds) -> Void)?
@@ -3216,6 +3546,9 @@ struct RadarMapView: UIViewRepresentable {
                 created.alpha = CGFloat(satelliteOpacity)
                 return created
             }
+            if let renderer = santa.renderer(for: overlay) {
+                return renderer
+            }
             if let style = tropicalStyles[ObjectIdentifier(overlay)] {
                 return tropicalRenderer(for: overlay, style: style)
             }
@@ -3293,6 +3626,9 @@ struct RadarMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let view = santa.view(for: annotation, on: mapView) {
+                return view
+            }
             if let tropical = annotation as? TropicalPointAnnotation {
                 let view = (mapView.dequeueReusableAnnotationView(withIdentifier: TropicalPointAnnotationView.reuseID)
                     as? TropicalPointAnnotationView)
@@ -3354,6 +3690,10 @@ struct RadarMapView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             mapView.deselectAnnotation(view.annotation, animated: false)
+            if let santaView = view as? SantaAnnotationView {
+                santaView.sayHoHoHo()
+                return
+            }
             if view.annotation is RadarDistanceAnnotation {
                 onDismissDistancePin?()
                 return
