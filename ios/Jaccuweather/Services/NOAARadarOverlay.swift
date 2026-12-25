@@ -4309,7 +4309,7 @@ final class SantaMapController {
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
         }
         tick()
-        if lastFocusToken != focusToken, map.bounds.width > 10 {
+        if lastFocusToken != focusToken, sleigh != nil, map.bounds.width > 10 {
             lastFocusToken = focusToken
             focus(on: map)
         }
@@ -4336,8 +4336,11 @@ final class SantaMapController {
 
     func view(for annotation: MKAnnotation, on map: MKMapView) -> MKAnnotationView? {
         if annotation is SantaAnnotation {
-            return map.dequeueReusableAnnotationView(withIdentifier: SantaAnnotationView.reuseID)
+            let view = map.dequeueReusableAnnotationView(withIdentifier: SantaAnnotationView.reuseID)
                 ?? SantaAnnotationView(annotation: annotation, reuseIdentifier: SantaAnnotationView.reuseID)
+            view.annotation = annotation
+            (view as? SantaAnnotationView)?.face(east: true)
+            return view
         }
         if annotation is SantaStopAnnotation {
             let view = map.dequeueReusableAnnotationView(withIdentifier: SantaStopAnnotationView.reuseID)
