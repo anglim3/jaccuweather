@@ -4262,3 +4262,471 @@ final class IsobarOverlayController {
         }
     }
 }
+
+// MARK: - Santa
+
+final class SantaAnnotation: NSObject, MKAnnotation {
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+
+    init(coordinate: CLLocationCoordinate2D) {
+        self.coordinate = coordinate
+    }
+}
+
+final class SantaStopAnnotation: MKPointAnnotation {}
+
+final class SantaTrailOverlay: MKMultiPolyline {}
+
+final class SantaLegOverlay: MKMultiPolyline {}
+
+/// Moves the sleigh on the map itself, so SwiftUI and the radar tiles are not redrawn as he flies.
+final class SantaMapController {
+    private var flight: SantaFlight?
+    private var sleigh: SantaAnnotation?
+    private var stopPin: SantaStopAnnotation?
+    private var lines: [MKOverlay] = []
+    private var drawnStopID: Int?
+    private var lastFocusToken = 0
+    private var timer: Timer?
+    private weak var map: MKMapView?
+
+    deinit { timer?.invalidate() }
+
+    func sync(flight: SantaFlight?, active: Bool, focusToken: Int, on map: MKMapView) {
+        self.map = map
+        if self.flight != flight {
+            self.flight = flight
+            drawnStopID = nil
+            if flight == nil { clear() }
+        }
+        guard flight != nil, active else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        if timer == nil {
+            // Default run loop mode pauses the sleigh while a finger is dragging the map.
+            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+        }
+        tick()
+        if lastFocusToken != focusToken, sleigh != nil, map.bounds.width > 10 {
+            lastFocusToken = focusToken
+            focus(on: map)
+        }
+    }
+
+    func renderer(for overlay: MKOverlay) -> MKOverlayRenderer? {
+        if let trail = overlay as? SantaTrailOverlay {
+            let renderer = MKMultiPolylineRenderer(multiPolyline: trail)
+            renderer.strokeColor = UIColor(red: 251 / 255, green: 191 / 255, blue: 36 / 255, alpha: 0.75)
+            renderer.lineWidth = 1.6
+            renderer.lineJoin = .round
+            return renderer
+        }
+        if let leg = overlay as? SantaLegOverlay {
+            let renderer = MKMultiPolylineRenderer(multiPolyline: leg)
+            renderer.strokeColor = .white
+            renderer.lineWidth = 2.6
+            renderer.lineDashPattern = [2, 6]
+            renderer.lineCap = .round
+            return renderer
+        }
+        return nil
+    }
+
+    func view(for annotation: MKAnnotation, on map: MKMapView) -> MKAnnotationView? {
+        if annotation is SantaAnnotation {
+            let view = map.dequeueReusableAnnotationView(withIdentifier: SantaAnnotationView.reuseID)
+                ?? SantaAnnotationView(annotation: annotation, reuseIdentifier: SantaAnnotationView.reuseID)
+            view.annotation = annotation
+            (view as? SantaAnnotationView)?.face(east: true)
+            return view
+        }
+        if annotation is SantaStopAnnotation {
+            let view = map.dequeueReusableAnnotationView(withIdentifier: SantaStopAnnotationView.reuseID)
+                ?? SantaStopAnnotationView(annotation: annotation, reuseIdentifier: SantaStopAnnotationView.reuseID)
+            view.annotation = annotation
+            (view as? SantaStopAnnotationView)?.configure()
+            return view
+        }
+        return nil
+    }
+
+    private func clear() {
+        guard let map else { return }
+        map.removeAnnotations([sleigh, stopPin].compactMap { $0 as MKAnnotation? })
+        map.removeOverlays(lines)
+        sleigh = nil
+        stopPin = nil
+        lines = []
+    }
+
+    private func tick() {
+        guard let flight, let map else { return }
+        let now = SantaSeason.now
+        if let position = flight.position(at: now) {
+            let coordinate = Self.mapCoordinate(position)
+            if let sleigh {
+                let shift = coordinate.longitude - sleigh.coordinate.longitude
+                if abs(shift) > 0.0005, abs(shift) < 180 {
+                    (map.view(for: sleigh) as? SantaAnnotationView)?.face(east: shift > 0)
+                }
+                sleigh.coordinate = coordinate
+            } else {
+                let added = SantaAnnotation(coordinate: coordinate)
+                sleigh = added
+                map.addAnnotation(added)
+            }
+        }
+        let stop = flight.nextStop(at: now)
+        let stopID = stop?.id ?? -1
+        guard drawnStopID != stopID else { return }
+        drawnStopID = stopID
+        drawRoute(flight, next: stop, now: now, on: map)
+    }
+
+    private func drawRoute(_ flight: SantaFlight, next: SantaStop?, now: Date, on map: MKMapView) {
+        map.removeOverlays(lines)
+        lines = [
+            SantaTrailOverlay(Self.polylines(flight.visitedPath(at: now))),
+            SantaLegOverlay(Self.polylines(flight.currentLeg(at: now)))
+        ]
+        map.addOverlays(lines, level: .aboveLabels)
+
+        if let stopPin { map.removeAnnotation(stopPin) }
+        stopPin = nil
+        let flying = flight.phase(at: now) == .flying
+        let pin = SantaStopAnnotation()
+        pin.coordinate = Self.mapCoordinate((flying ? next?.coordinate : nil) ?? SantaFlight.northPole)
+        pin.title = (flying ? next?.shortName : nil) ?? "North Pole"
+        stopPin = pin
+        map.addAnnotation(pin)
+    }
+
+    /// Fits the sleigh and the next stop between the top controls and the card. MapKit adds the safe area.
+    private func focus(on map: MKMapView) {
+        guard let sleigh else { return }
+        let world = MKMapSize.world.width
+        let center = MKMapPoint(sleigh.coordinate)
+        var rect = MKMapRect(origin: center, size: MKMapSize())
+        if let stopPin {
+            var stop = MKMapPoint(stopPin.coordinate)
+            if stop.x - center.x > world / 2 { stop.x -= world }
+            if center.x - stop.x > world / 2 { stop.x += world }
+            rect = rect.union(MKMapRect(origin: stop, size: MKMapSize()))
+        }
+        // The Arctic is mostly open water, so show more of it.
+        let minimum = world * (sleigh.coordinate.latitude >= Self.topLatitude ? 0.08 : 0.025)
+        rect = rect.insetBy(
+            dx: min(0, (rect.width - minimum) / 2),
+            dy: min(0, (rect.height - minimum) / 2)
+        )
+        map.setVisibleMapRect(
+            rect,
+            edgePadding: UIEdgeInsets(top: 110, left: 70, bottom: 320, right: 70),
+            animated: true
+        )
+    }
+
+    private static func polylines(_ path: [GeoCoordinate]) -> [MKPolyline] {
+        SantaFlight.splitAtDateLine(path).map { piece in
+            let coordinates = piece.map(mapCoordinate)
+            return MKPolyline(coordinates: coordinates, count: coordinates.count)
+        }
+    }
+
+    /// The flat map stops at 85 degrees. Drawing the North Pole at 80 leaves room for the sleigh.
+    private static let topLatitude = 80.0
+
+    private static func mapCoordinate(_ point: GeoCoordinate) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: min(topLatitude, point.latitude), longitude: point.longitude)
+    }
+}
+
+final class SantaAnnotationView: MKAnnotationView {
+    static let reuseID = "SantaAnnotationView"
+
+    private static let sleighImage = UIGraphicsImageRenderer(size: SantaArt.sleighSize).image {
+        SantaArt.drawSleigh(in: $0.cgContext)
+    }
+
+    private let art = UIView()
+    private let bubble = UILabel()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        frame = CGRect(origin: .zero, size: SantaArt.sleighSize)
+        // The runners sit on his position, which keeps the stop label below them readable.
+        centerOffset = CGPoint(x: 0, y: -SantaArt.sleighSize.height / 2)
+        canShowCallout = false
+        displayPriority = .required
+        collisionMode = .none
+        zPriority = .max
+        isAccessibilityElement = true
+        accessibilityLabel = "Santa's sleigh"
+
+        art.frame = bounds
+        art.isUserInteractionEnabled = false
+        art.layer.shadowColor = UIColor.black.cgColor
+        art.layer.shadowOpacity = 0.5
+        art.layer.shadowRadius = 4
+        art.layer.shadowOffset = CGSize(width: 0, height: 4)
+        let image = UIImageView(image: Self.sleighImage)
+        image.frame = bounds
+        art.addSubview(image)
+        let glow = CALayer()
+        glow.frame = CGRect(x: SantaArt.nose.x - 5, y: SantaArt.nose.y - 5, width: 10, height: 10)
+        glow.cornerRadius = 5
+        glow.backgroundColor = UIColor(red: 1, green: 0.3, blue: 0.3, alpha: 0.55).cgColor
+        art.layer.addSublayer(glow)
+        addSubview(art)
+
+        bubble.text = "Ho ho ho!"
+        bubble.font = .systemFont(ofSize: 13, weight: .bold)
+        bubble.textColor = UIColor(red: 13 / 255, green: 33 / 255, blue: 55 / 255, alpha: 1)
+        bubble.backgroundColor = .white
+        bubble.textAlignment = .center
+        bubble.layer.cornerRadius = 13
+        bubble.clipsToBounds = true
+        bubble.frame = CGRect(x: (bounds.width - 86) / 2, y: -30, width: 86, height: 26)
+        bubble.alpha = 0
+        addSubview(bubble)
+
+        self.glow = glow
+    }
+
+    private var glow: CALayer?
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Animations are dropped when the view leaves the window, so they start here each time.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        let bob = CABasicAnimation(keyPath: "position.y")
+        bob.byValue = -4
+        bob.duration = 0.9
+        bob.autoreverses = true
+        bob.repeatCount = .infinity
+        bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        art.layer.add(bob, forKey: "bob")
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 0.15
+        pulse.toValue = 1
+        pulse.duration = 0.6
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        glow?.add(pulse, forKey: "pulse")
+    }
+
+    func face(east: Bool) {
+        art.transform = east ? .identity : CGAffineTransform(scaleX: -1, y: 1)
+    }
+
+    func sayHoHoHo() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        bubble.alpha = 1
+        UIView.animate(withDuration: 0.4, delay: 1.8, options: .allowUserInteraction) { self.bubble.alpha = 0 }
+    }
+}
+
+final class SantaStopAnnotationView: MKAnnotationView {
+    static let reuseID = "SantaStopAnnotationView"
+
+    private let dot = UIView()
+    private let label = UILabel()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        canShowCallout = false
+        isUserInteractionEnabled = false
+        displayPriority = .required
+        collisionMode = .none
+        dot.backgroundColor = UIColor(red: 229 / 255, green: 72 / 255, blue: 77 / 255, alpha: 1)
+        dot.layer.cornerRadius = 7
+        dot.layer.borderWidth = 2.5
+        dot.layer.borderColor = UIColor.white.cgColor
+        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.backgroundColor = UIColor(red: 13 / 255, green: 33 / 255, blue: 55 / 255, alpha: 0.92)
+        label.layer.cornerRadius = 11
+        label.clipsToBounds = true
+        addSubview(label)
+        addSubview(dot)
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure() {
+        label.text = annotation?.title ?? nil
+        accessibilityLabel = "Next stop, \(label.text ?? "")"
+        let width = ceil(label.intrinsicContentSize.width) + 18
+        bounds = CGRect(x: 0, y: 0, width: width, height: 14)
+        dot.frame = CGRect(x: (width - 14) / 2, y: 0, width: 14, height: 14)
+        label.frame = CGRect(x: 0, y: 19, width: width, height: 22)
+    }
+}
+
+// MARK: - Artwork
+
+/// Sleigh artwork, drawn facing right in a y-down space.
+enum SantaArt {
+    static let sleighSize = CGSize(width: 132, height: 56)
+    /// Center of the lead reindeer's nose.
+    static let nose = CGPoint(x: 126.5, y: 19)
+
+    private static func color(_ hex: UInt32) -> CGColor {
+        CGColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+
+    private static let red = color(0xE5484D)
+    private static let darkRed = color(0xB4232C)
+    private static let gold = color(0xFBBF24)
+    private static let white = color(0xFFFFFF)
+    private static let skin = color(0xFFD3B0)
+    private static let fur = color(0xB9824F)
+    private static let darkFur = color(0x8A5A33)
+    private static let sack = color(0x2F8F5B)
+
+    static func drawSleigh(in context: CGContext) {
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        // Reins
+        line(context, [(47, 30), (76, 25), (112, 25)], gold, 1.2)
+
+        reindeer(context, x: 62, nose: darkFur)
+        reindeer(context, x: 98, nose: red)
+
+        // Gift sack
+        fill(context, sack) { path in
+            path.move(to: CGPoint(x: 9, y: 31))
+            path.addCurve(to: CGPoint(x: 17, y: 9), control1: CGPoint(x: 2, y: 20), control2: CGPoint(x: 8, y: 11))
+            path.addCurve(to: CGPoint(x: 28, y: 31), control1: CGPoint(x: 29, y: 9), control2: CGPoint(x: 31, y: 21))
+        }
+        line(context, [(13, 11), (22, 11)], gold, 2)
+
+        // Santa
+        fill(context, red) { $0.addEllipse(in: CGRect(x: 25, y: 18, width: 17, height: 19)) }
+        line(context, [(37, 26), (46, 30)], red, 5)
+        circle(context, 47, 30, 2.4, white)
+        circle(context, 34.5, 13.5, 5.6, skin)
+        fill(context, white) { path in
+            path.move(to: CGPoint(x: 29, y: 14))
+            path.addCurve(to: CGPoint(x: 41, y: 15), control1: CGPoint(x: 33, y: 17), control2: CGPoint(x: 37, y: 16))
+            path.addCurve(to: CGPoint(x: 29, y: 14), control1: CGPoint(x: 41, y: 27), control2: CGPoint(x: 28, y: 25))
+        }
+        circle(context, 37, 12.8, 0.9, color(0x1B2A3D))
+        fill(context, red) { path in
+            path.move(to: CGPoint(x: 29, y: 9))
+            path.addCurve(to: CGPoint(x: 22, y: 5), control1: CGPoint(x: 28, y: 4), control2: CGPoint(x: 25, y: 2))
+            path.addCurve(to: CGPoint(x: 40, y: 9), control1: CGPoint(x: 28, y: -1), control2: CGPoint(x: 39, y: 0))
+        }
+        line(context, [(29.5, 9.5), (39.5, 9.5)], white, 3.2)
+        circle(context, 21.5, 6, 2.5, white)
+
+        // Sleigh
+        fill(context, darkRed) { path in
+            path.move(to: CGPoint(x: 3, y: 23))
+            path.addCurve(to: CGPoint(x: 14, y: 44), control1: CGPoint(x: 4, y: 34), control2: CGPoint(x: 6, y: 43))
+            path.addLine(to: CGPoint(x: 44, y: 44))
+            path.addCurve(to: CGPoint(x: 54, y: 27), control1: CGPoint(x: 52, y: 43), control2: CGPoint(x: 55, y: 35))
+            path.addCurve(to: CGPoint(x: 42, y: 33), control1: CGPoint(x: 51, y: 32), control2: CGPoint(x: 47, y: 33))
+            path.addLine(to: CGPoint(x: 18, y: 33))
+            path.addCurve(to: CGPoint(x: 3, y: 23), control1: CGPoint(x: 10, y: 33), control2: CGPoint(x: 7, y: 28))
+        }
+        curve(context, from: (6, 27), control: (10, 35), to: (19, 35.5), gold, 1.6)
+        line(context, [(19, 35.5), (43, 35.5)], gold, 1.6)
+        curve(context, from: (43, 35.5), control: (50, 35), to: (53, 30), gold, 1.6)
+        line(context, [(17, 44), (15, 50)], gold, 2)
+        line(context, [(41, 44), (43, 50)], gold, 2)
+        line(context, [(7, 50.5), (50, 50.5)], gold, 2.4)
+        curve(context, from: (50, 50.5), control: (60, 50), to: (58, 41.5), gold, 2.4)
+    }
+
+    private static func reindeer(_ context: CGContext, x: CGFloat, nose: CGColor) {
+        // Legs at a gallop
+        line(context, [(x + 4, 31), (x - 2, 38), (x - 5, 43)], darkFur, 2.4)
+        line(context, [(x + 7, 32), (x + 4, 39), (x + 1, 45)], darkFur, 2.4)
+        line(context, [(x + 17, 31), (x + 23, 36), (x + 20, 42)], darkFur, 2.4)
+        line(context, [(x + 15, 32), (x + 19, 38), (x + 24, 41)], darkFur, 2.4)
+        // Body, tail, neck, head
+        fill(context, fur) { $0.addEllipse(in: CGRect(x: x, y: 21, width: 21, height: 12)) }
+        circle(context, x + 0.5, 23.5, 2, white)
+        line(context, [(x + 17, 25), (x + 21, 17)], fur, 5.5)
+        line(context, [(x + 21, 16), (x + 26, 18.5)], fur, 5.5)
+        circle(context, x + 28.5, 19, nose === red ? 2.4 : 1.6, nose)
+        circle(context, x + 22.8, 15.6, 0.9, color(0x1B2A3D))
+        line(context, [(x + 18.5, 15), (x + 15.5, 14)], fur, 2.4)
+        // Harness
+        line(context, [(x + 14, 22), (x + 17.5, 31)], red, 1.8)
+        // Antlers
+        line(context, [(x + 20, 13), (x + 18, 8), (x + 19, 4)], darkFur, 1.5)
+        line(context, [(x + 18, 8), (x + 14.5, 5.5)], darkFur, 1.5)
+        line(context, [(x + 21.5, 13), (x + 23, 8.5), (x + 26, 5.5)], darkFur, 1.5)
+        line(context, [(x + 23, 8.5), (x + 22.5, 5)], darkFur, 1.5)
+    }
+
+    /// A Santa hat in a unit square scaled to `size`.
+    static func drawHat(in context: CGContext, size: CGFloat) {
+        context.scaleBy(x: size / 24, y: size / 24)
+        context.setLineCap(.round)
+        fill(context, red) { path in
+            path.move(to: CGPoint(x: 3.5, y: 17))
+            path.addCurve(to: CGPoint(x: 13, y: 3), control1: CGPoint(x: 4, y: 9), control2: CGPoint(x: 7.5, y: 3))
+            path.addCurve(to: CGPoint(x: 21, y: 12), control1: CGPoint(x: 18, y: 3), control2: CGPoint(x: 20.5, y: 7))
+            path.addCurve(to: CGPoint(x: 15.5, y: 9), control1: CGPoint(x: 19, y: 9.5), control2: CGPoint(x: 17.5, y: 8.5))
+            path.addCurve(to: CGPoint(x: 17.5, y: 17), control1: CGPoint(x: 16.8, y: 11.5), control2: CGPoint(x: 17.4, y: 14))
+        }
+        line(context, [(4, 18.6), (17, 18.6)], white, 4.4)
+        circle(context, 21, 13.2, 2.4, white)
+    }
+
+    private static func fill(_ context: CGContext, _ color: CGColor, _ build: (CGMutablePath) -> Void) {
+        let path = CGMutablePath()
+        build(path)
+        path.closeSubpath()
+        context.addPath(path)
+        context.setFillColor(color)
+        context.fillPath()
+    }
+
+    private static func circle(_ context: CGContext, _ x: CGFloat, _ y: CGFloat, _ radius: CGFloat, _ color: CGColor) {
+        context.setFillColor(color)
+        context.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+    }
+
+    private static func line(_ context: CGContext, _ points: [(CGFloat, CGFloat)], _ color: CGColor, _ width: CGFloat) {
+        context.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
+        context.setStrokeColor(color)
+        context.setLineWidth(width)
+        context.strokePath()
+    }
+
+    private static func curve(
+        _ context: CGContext,
+        from start: (CGFloat, CGFloat),
+        control: (CGFloat, CGFloat),
+        to end: (CGFloat, CGFloat),
+        _ color: CGColor,
+        _ width: CGFloat
+    ) {
+        context.move(to: CGPoint(x: start.0, y: start.1))
+        context.addQuadCurve(to: CGPoint(x: end.0, y: end.1), control: CGPoint(x: control.0, y: control.1))
+        context.setStrokeColor(color)
+        context.setLineWidth(width)
+        context.strokePath()
+    }
+}
