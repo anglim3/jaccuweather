@@ -3029,6 +3029,7 @@ struct RadarMapView: UIViewRepresentable {
         var lastDistancePin: RadarDistancePin?
         var lastAlertsKey = -2
         var lastTropicalKey = -2
+        var lastDragPrefetchTime: CFTimeInterval = 0
         var didFrameDemo = false
         var radarOpacity: Double = 0.85
         var weatherMapOpacity: Double = 0.50
@@ -3165,6 +3166,16 @@ struct RadarMapView: UIViewRepresentable {
             onRegionChange?(bounds)
         }
 
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            let now = CACurrentMediaTime()
+            guard now - lastDragPrefetchTime >= 0.08 else { return }
+            lastDragPrefetchTime = now
+            noaa.visibleRegionDidChange()
+            satellite.visibleRegionDidChange(map: mapView)
+            weatherController.visibleRegionDidChange(map: mapView)
+            windController.visibleRegionDidChange(map: mapView, overlayView: windOverlayView)
+        }
+
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
             windController.regionWillChange(overlayView: windOverlayView)
         }
@@ -3174,6 +3185,7 @@ struct RadarMapView: UIViewRepresentable {
                 pendingPitch = nil
                 RadarMapView.applyPitch(pending.enabled, center: pending.center, spanDelta: pending.spanDelta, animated: false, to: mapView)
             }
+            lastDragPrefetchTime = CACurrentMediaTime()
             noaa.regionDidChange()
             satellite.regionDidChange(map: mapView)
             weatherController.regionDidChange(map: mapView)
@@ -3182,8 +3194,8 @@ struct RadarMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if overlay is NOAAImageOverlay {
-                let created = NOAAImageRenderer(overlay: overlay)
+            if overlay is TiledRadarOverlay {
+                let created = TiledRadarRenderer(overlay: overlay)
                 created.alpha = CGFloat(radarOpacity)
                 return created
             }
@@ -3199,8 +3211,8 @@ struct RadarMapView: UIViewRepresentable {
                 renderer.lineWidth = isMajor ? 1.75 : 1.2
                 return renderer
             }
-            if overlay is SatelliteCloudOverlay {
-                let created = SatelliteCloudRenderer(overlay: overlay)
+            if overlay is TiledCloudOverlay {
+                let created = TiledCloudRenderer(overlay: overlay)
                 created.alpha = CGFloat(satelliteOpacity)
                 return created
             }
