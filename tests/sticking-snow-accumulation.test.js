@@ -74,16 +74,16 @@ test('per-member positive deltas ignore melting and avoid cross-member cancellat
 
 test('unclamped hourly deltas sum into daily snowfall_sum with 0.01 hourly and 0.1 daily clamp', () => {
   const { normalizeEnsembleWeatherData } = loadLogic();
-  // 11 hours: hour 0 = 0 ft, hours 1..10 each add 0.008 ft (0.096 in) or 0.0005 ft (0.006 in)
-  // Test steady light snow below hourly clamp (0.008 in/hr * 10 hr = 0.08 in -> daily clamped to 0)
-  // and 0.006 in/hr * 20 hr = 0.12 in -> hourly clamped to 0, daily MUST equal 0.12 in!
+  // 24 hours: hour 0 = 0 ft, hours 1..23 each add 0.0048 in (0.0004 ft).
+  // Each hourly delta is below the 0.01 in clamp (so hourly values clamp to 0),
+  // while the unclamped sum is 23 * 0.0048 = 0.1104 in -> daily MUST equal 0.11 in!
   const times = makeHours('2026-12-28', 24);
   const depthFt = Array.from({ length: 24 }, (_, i) => (i * 0.0048) / 12);
   const raw = {
     hourly: {
       time: times,
       snow_depth_member01_ncep_gefs_seamless: depthFt,
-      snowfall_member01_ncep_gefs_seamless: new Array(21).fill(0.5)
+      snowfall_member01_ncep_gefs_seamless: new Array(24).fill(0.5)
     },
     hourly_units: {
       precipitation: 'inch',
