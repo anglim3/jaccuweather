@@ -493,6 +493,84 @@ function deriveEnsemblePrecipitationProbability(hourlyData, threshold = 0.01, ex
     return probability;
 }
 
+function inferSnowDepthUnitFallback(hourlyUnits) {
+    if (!hourlyUnits || typeof hourlyUnits !== 'object') return 'm';
+    const precipKeys = Object.keys(hourlyUnits).filter((key) => (
+        key === 'precipitation' ||
+        (key.startsWith('precipitation_') && !key.startsWith('precipitation_probability'))
+    ));
+    for (const key of precipKeys) {
+        const unit = String(hourlyUnits[key] || '').trim().toLowerCase();
+        if (unit === 'inch' || unit === 'in') return 'ft';
+    }
+    return 'm';
+}
+
+function snowDepthToInchesFactor(unit, fallbackUnit) {
+    const normalized = String(unit || '').trim().toLowerCase();
+    const effective = (!normalized || normalized === 'undefined') ? fallbackUnit : normalized;
+    switch (effective) {
+        case 'ft':
+            return 12;
+        case 'm':
+            return 39.37007874;
+        case 'cm':
+            return 1 / 2.54;
+        case 'mm':
+            return 1 / 25.4;
+        case 'inch':
+        case 'in':
+            return 1;
+        default:
+            return fallbackUnit === 'ft' ? 12 : 39.37007874;
+    }
+}
+
+function derivePositiveSnowDepthChange(hourlyData, hourlyUnits, expectedLength = null) {
+    if (!hourlyData || typeof hourlyData !== 'object') return null;
+
+    const fallbackUnit = inferSnowDepthUnitFallback(hourlyUnits);
+    const validMembers = Object.keys(hourlyData)
+        .filter((key) => (
+            key === 'snow_depth' ||
+            (key.startsWith('snow_depth_') && !key.startsWith('snow_depth_water_equivalent'))
+        ))
+        .map((key) => {
+            const series = hourlyData[key];
+            if (!Array.isArray(series) || !series.some((value) => Number.isFinite(value))) {
+                return null;
+            }
+            const factor = snowDepthToInchesFactor(hourlyUnits?.[key], fallbackUnit);
+            return { series, factor };
+        })
+        .filter(Boolean);
+
+    if (!validMembers.length) return null;
+
+    const length = expectedLength !== null && expectedLength !== undefined
+        ? expectedLength
+        : Math.max(...validMembers.map((member) => member.series.length));
+
+    const sums = new Array(length).fill(0);
+    const counts = new Array(length).fill(0);
+
+    for (const member of validMembers) {
+        let prevInches = null;
+        for (let i = 0; i < length; i++) {
+            const raw = member.series[i];
+            if (!Number.isFinite(raw)) continue;
+            const depthInches = raw * member.factor;
+            const delta = prevInches === null ? 0 : Math.max(0, depthInches - prevInches);
+            prevInches = depthInches;
+            sums[i] += delta;
+            counts[i] += 1;
+        }
+    }
+
+    return sums.map((sum, i) => (counts[i] > 0 ? sum / counts[i] : null));
+}
+
+
 function nearestTimeIndex(times, targetDate) {
     if (!Array.isArray(times) || !times.length) return 0;
     const targetMs = targetDate.getTime();
@@ -647,6 +725,12 @@ function normalizeEnsembleWeatherData(rawData, lat, lon) {
         normalized.hourly_units.precipitation_probability = '%';
     }
 
+    const derivedSnow = derivePositiveSnowDepthChange(rawData.hourly, rawData.hourly_units, normalized.hourly.time.length);
+    if (derivedSnow) {
+        normalized.hourly.snowfall = normalizeAggregatedSeries(derivedSnow, { decimals: 2, clampAbsBelow: 0.01 });
+        normalized.hourly_units.snowfall = 'inch';
+    }
+
     const dailyTime = rawData.daily?.time ? [...rawData.daily.time] : [...new Set(normalized.hourly.time.map((time) => time.split('T')[0]))];
     normalized.daily.time = dailyTime;
 
@@ -689,6 +773,24 @@ function normalizeEnsembleWeatherData(rawData, lat, lon) {
             });
             if (unit) normalized.daily_units[config.target] = unit;
         }
+    }
+
+    if (derivedSnow && dailyTime.length) {
+        const dayIndexMap = new Map();
+        dailyTime.forEach((date) => dayIndexMap.set(date, []));
+        for (let i = 0; i < normalized.hourly.time.length; i++) {
+            const dateKey = normalized.hourly.time[i].split('T')[0];
+            if (dayIndexMap.has(dateKey)) {
+                dayIndexMap.get(dateKey).push(i);
+            }
+        }
+        const dailyRaw = dailyTime.map((date) => {
+            const indexes = dayIndexMap.get(date) || [];
+            const values = indexes.map((idx) => derivedSnow[idx]).filter((value) => Number.isFinite(value));
+            return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+        });
+        normalized.daily.snowfall_sum = normalizeAggregatedSeries(dailyRaw, { decimals: 2, clampAbsBelow: 0.1 });
+        normalized.daily_units.snowfall_sum = 'inch';
     }
 
     if (Array.isArray(normalized.hourly.precipitation_probability) && dailyTime.length) {
@@ -2118,6 +2220,7 @@ function buildPollenForecastDays(aqiData) {
 
 var JaccuweatherLogic = {
   normalizeEnsembleWeatherData: normalizeEnsembleWeatherData,
+  derivePositiveSnowDepthChange: derivePositiveSnowDepthChange,
   normalizeEnsembleForNative: normalizeEnsembleForNative,
   getWeatherIconFile: getWeatherIconFile,
   getWeatherDescription: getWeatherDescription,

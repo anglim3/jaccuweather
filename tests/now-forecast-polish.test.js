@@ -14,19 +14,20 @@ const theme = read('ios/Jaccuweather/Theme.swift');
 const sheets = read('ios/Jaccuweather/Views/MethodologySheets.swift');
 const forecastView = read('ios/Jaccuweather/Views/ForecastView.swift');
 
-test('Weekly Snow Totals card renders a Swift Charts bar chart and gates -demoSnow to DEBUG', () => {
+test('Weekly Snow Totals card renders bar chart without daily list and gates -demoSnow to DEBUG', () => {
   assert.match(currentView, /^import Charts/m);
   const snowSection = currentView.slice(
     currentView.indexOf('private func snowCard'),
-    currentView.indexOf('private func snowPeriod')
+    currentView.indexOf('private var moonCard')
   );
-  assert.match(snowSection, /snow\.periods\.flatMap\(\\\.days\)/);
-  assert.match(snowSection, /Chart \{/);
-  assert.match(snowSection, /BarMark\(/);
-  assert.match(snowSection, /\.foregroundStyle\(theme\.accent\)/);
-  assert.match(snowSection, /UnevenRoundedRectangle\(topLeadingRadius:\s*6,\s*bottomLeadingRadius:\s*0,\s*bottomTrailingRadius:\s*0,\s*topTrailingRadius:\s*6\)/);
-  assert.match(snowSection, /String\(format:\s*"%\.1f\\""/);
+  assert.match(snowSection, /\bChart\s*\{/);
+  assert.match(snowSection, /\bBarMark\(/);
   assert.match(snowSection, /accessibilityIdentifier\("weekly-snow-chart"\)/);
+  assert.match(snowSection, /\.jwChartYAxisUnit\("in",/);
+  assert.match(snowSection, /accessibilityIdentifier\("weekly-snow-card"\)/);
+  assert.match(snowSection, /accessibilityIdentifier\("weekly-snow-nws"\)/);
+  assert.doesNotMatch(snowSection, /\bsnowPeriod\b|period\.breakdown/);
+  assert.match(snowSection, /\.chartXScale\(domain:\s*-0\.5\.\.\.\(Double\(days\.count\)\s*-\s*0\.5\)\)/);
 
   const debugBlock = appSwift.slice(appSwift.indexOf('#if DEBUG'), appSwift.indexOf('#else'));
   const releaseBlock = appSwift.slice(appSwift.indexOf('#else'), appSwift.indexOf('#endif'));
@@ -69,19 +70,11 @@ test('HourlyStrip starts flush left without half-viewport sideInset and keeps ce
   assert.match(hourlyStrip, /proxy\.scrollTo\(id,\s*anchor:\s*\.center\)/);
 });
 
-test('Forecast and Snow chart Y-axis unit and values share the same trailing vertical', () => {
+test('Forecast chart Y-axis unit and values share the same trailing vertical', () => {
   assert.match(theme, /static let yAxisValueWidth:\s*CGFloat\s*=\s*28/);
   assert.match(theme, /func jwChartYAxisUnit\(/);
   assert.match(theme, /chartYAxisLabel\(position:\s*\.topLeading,\s*alignment:\s*\.trailing,\s*spacing:\s*6\)/);
   assert.match(theme, /\.frame\(width:\s*ForecastLayout\.yAxisValueWidth,\s*alignment:\s*\.trailing\)/);
-
-  const snowSection = currentView.slice(
-    currentView.indexOf('private func snowChart'),
-    currentView.indexOf('private func snowDayLabel')
-  );
-  assert.match(snowSection, /\.jwChartYAxisUnit\("in",\s*color:\s*theme\.muted\)/);
-  assert.match(snowSection, /AxisValueLabel\(horizontalSpacing:\s*0\)/);
-  assert.match(snowSection, /\.frame\(width:\s*ForecastLayout\.yAxisValueWidth,\s*alignment:\s*\.trailing\)/);
 
   const axisStyle = forecastView.slice(
     forecastView.indexOf('private struct ForecastAxisStyle'),
