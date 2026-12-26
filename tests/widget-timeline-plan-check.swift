@@ -171,8 +171,86 @@ func run() {
     )
 
     runTimeline()
+    runDeviceLocation()
     runClock()
     print("ok")
+}
+
+// MARK: Device location helpers
+
+func runDeviceLocation() {
+    let branchburgLat = 40.5789
+    let branchburgLon = -74.6962
+    let nearbyLat = 40.5805
+    let nearbyLon = -74.6950
+    let southBrunswickLat = 40.3834
+    let southBrunswickLon = -74.5457
+
+    check(
+        WidgetTimelinePlan.shouldReusePlaceName(
+            latitude: nearbyLat,
+            longitude: nearbyLon,
+            cachedLatitude: branchburgLat,
+            cachedLongitude: branchburgLon,
+            cachedName: "Branchburg Township, New Jersey"
+        ),
+        "reuses cached city name within 500 m"
+    )
+    check(
+        !WidgetTimelinePlan.shouldReusePlaceName(
+            latitude: southBrunswickLat,
+            longitude: southBrunswickLon,
+            cachedLatitude: branchburgLat,
+            cachedLongitude: branchburgLon,
+            cachedName: "Branchburg Township, New Jersey"
+        ),
+        "does not reuse cached city name after moving to another town"
+    )
+    check(
+        !WidgetTimelinePlan.shouldReusePlaceName(
+            latitude: branchburgLat,
+            longitude: branchburgLon,
+            cachedLatitude: branchburgLat,
+            cachedLongitude: branchburgLon,
+            cachedName: "Current location"
+        ),
+        "does not treat generic placeholder as a reusable city name"
+    )
+
+    let cached = snapshot(
+        id: "40.5789,-74.6962",
+        lat: branchburgLat,
+        lon: branchburgLon,
+        fetchedAt: Date()
+    )
+    var namedCached = cached
+    namedCached.locationName = "Branchburg Township, New Jersey"
+
+    let moved = WidgetTimelinePlan.deviceLocationBase(
+        latitude: southBrunswickLat,
+        longitude: southBrunswickLon,
+        resolvedName: "South Brunswick, New Jersey",
+        cached: namedCached
+    )
+    check(moved.base.locationName == "South Brunswick, New Jersey", "moved GPS fix uses reverse-geocoded town")
+    check(moved.base.locationId == WidgetTimelinePlan.placeKey(latitude: southBrunswickLat, longitude: southBrunswickLon), "moved GPS fix uses new coordinate key")
+    check(moved.fallback?.locationName == "Branchburg Township, New Jersey", "keeps cached snapshot as offline fallback")
+
+    let movedNoGeo = WidgetTimelinePlan.deviceLocationBase(
+        latitude: southBrunswickLat,
+        longitude: southBrunswickLon,
+        resolvedName: nil,
+        cached: namedCached
+    )
+    check(movedNoGeo.base.locationName == "Current location", "never carries an old town name to a far-away fix when reverse geocode fails")
+
+    let sameSpotNoGeo = WidgetTimelinePlan.deviceLocationBase(
+        latitude: nearbyLat,
+        longitude: nearbyLon,
+        resolvedName: nil,
+        cached: namedCached
+    )
+    check(sameSpotNoGeo.base.locationName == "Branchburg Township, New Jersey", "reuses cached town name when GPS stays within 500 m")
 }
 
 // MARK: Timeline policy

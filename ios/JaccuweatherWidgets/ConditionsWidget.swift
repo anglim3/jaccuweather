@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -14,10 +15,12 @@ struct ConditionsProvider: AppIntentTimelineProvider {
         ConditionsEntry(date: Date(), snapshot: .gallery, unavailablePlaceName: nil)
     }
 
-    /// Fast path: no network. Uses the App Group snapshot when it is this widget's place.
+    /// Fast path: no network. Uses the device-location snapshot (or matching App Group snapshot).
     func snapshot(for configuration: PlaceWidgetIntent, in context: Context) async -> ConditionsEntry {
         let place = Self.chosenPlace(configuration)
-        let stored = WidgetSnapshotStore.load()
+        let stored = place == nil
+            ? (WidgetSnapshotStore.loadDeviceLocation() ?? WidgetSnapshotStore.load())
+            : WidgetSnapshotStore.load()
         if let stored, WidgetTimelineLoader.snapshotBelongsToWidget(stored, place: place) {
             return ConditionsEntry(date: Date(), snapshot: stored, unavailablePlaceName: nil)
         }
@@ -59,15 +62,178 @@ struct ConditionsProvider: AppIntentTimelineProvider {
         return Timeline(entries: entries, policy: .after(reload))
     }
 
-    /// The place from Edit Widget. Debug builds can also read a JSON stand-in
+    /// The place from Edit Widget. Nil (or the Current Location sentinel) follows
+    /// the phone's current location. Debug builds can also read a JSON stand-in
     /// while the App Group container is forced off.
     static func chosenPlace(_ configuration: PlaceWidgetIntent) -> WidgetPlace? {
-        if let place = configuration.place { return place }
+        if let place = configuration.place {
+            return place.isCurrentLocation ? nil : place
+        }
         #if DEBUG
         return WidgetPlace.debugOverride()
         #else
         return nil
         #endif
+    }
+}
+
+enum WidgetDeviceLocation {
+    struct Fix: Sendable {
+        let latitude: Double
+        let longitude: Double
+    }
+
+    static func current(timeout: TimeInterval = 5) async -> Fix? {
+        let fetcher = await MainActor.run { WidgetLocationFetcher() }
+        return await fetcher.fetch(timeout: timeout)
+    }
+}
+
+@MainActor
+private final class WidgetLocationFetcher: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<WidgetDeviceLocation.Fix?, Never>?
+    private var timeoutTask: Task<Void, Never>?
+    private var fallback: CLLocation?
+    private var finished = false
+
+    func fetch(timeout: TimeInterval) async -> WidgetDeviceLocation.Fix? {
+        guard manager.isAuthorizedForWidgetUpdates else { return nil }
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+        if let cached = manager.location,
+           cached.horizontalAccuracy >= 0,
+           cached.horizontalAccuracy <= 5000,
+           abs(cached.timestamp.timeIntervalSinceNow) < 120 {
+            return WidgetDeviceLocation.Fix(
+                latitude: cached.coordinate.latitude,
+                longitude: cached.coordinate.longitude
+            )
+        }
+        if let cached = manager.location, cached.horizontalAccuracy >= 0 {
+            fallback = cached
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                if Task.isCancelled {
+                    cont.resume(returning: fallback.map {
+                        WidgetDeviceLocation.Fix(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
+                    })
+                    return
+                }
+                self.continuation = cont
+                manager.delegate = self
+                manager.requestLocation()
+                timeoutTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(max(timeout, 0.5) * 1_000_000_000))
+                    self?.finish(with: self?.fallback)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.finish(with: self?.fallback)
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let location = locations.last
+        Task { @MainActor [weak self] in
+            self?.finish(with: location ?? self?.fallback)
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor [weak self] in
+            self?.finish(with: self?.fallback)
+        }
+    }
+
+    private func finish(with location: CLLocation?) {
+        guard !finished else { return }
+        finished = true
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        manager.delegate = nil
+        let fix = location.map {
+            WidgetDeviceLocation.Fix(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude)
+        }
+        continuation?.resume(returning: fix)
+        continuation = nil
+    }
+}
+
+enum WidgetReverseGeocoder {
+    private struct ReversePayload: Decodable {
+        let city: String?
+        let locality: String?
+        let town: String?
+        let village: String?
+        let municipality: String?
+        let county: String?
+        let principalSubdivision: String?
+        let countryName: String?
+
+        private static func filled(_ value: String?) -> String? {
+            guard var text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            if let range = text.range(of: #"\s*\(the\)\s*$"#, options: [.regularExpression, .caseInsensitive]) {
+                text.removeSubrange(range)
+                text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return text.isEmpty ? nil : text
+        }
+
+        private static func sameText(_ lhs: String, _ rhs: String) -> Bool {
+            lhs.caseInsensitiveCompare(rhs) == .orderedSame
+        }
+
+        private static func isUnitedStates(_ country: String?) -> Bool {
+            guard let country = filled(country) else { return false }
+            return country.contains("United States") || country == "US" || country == "USA"
+        }
+
+        func placeName() -> String? {
+            let cityName = Self.filled(city)
+                ?? Self.filled(locality)
+                ?? Self.filled(town)
+                ?? Self.filled(village)
+                ?? Self.filled(municipality)
+                ?? Self.filled(county)
+            let state = Self.filled(principalSubdivision)
+            let country = Self.filled(countryName)
+            let isUS = Self.isUnitedStates(country)
+            if let cityName {
+                if isUS, let state, !Self.sameText(state, cityName) {
+                    return "\(cityName), \(state)"
+                }
+                if !isUS, let country, !Self.sameText(country, cityName) {
+                    return "\(cityName), \(country)"
+                }
+                return cityName
+            }
+            if isUS, let state { return state }
+            if let country { return country }
+            return nil
+        }
+    }
+
+    static func placeName(latitude: Double, longitude: Double) async -> String? {
+        var components = URLComponents(string: "https://api.bigdatacloud.net/data/reverse-geocode-client")
+        components?.queryItems = [
+            URLQueryItem(name: "latitude", value: String(latitude)),
+            URLQueryItem(name: "longitude", value: String(longitude)),
+            URLQueryItem(name: "localityLanguage", value: "en")
+        ]
+        guard let url = components?.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            let payload = try JSONDecoder().decode(ReversePayload.self, from: data)
+            return payload.placeName()
+        } catch {
+            return nil
+        }
     }
 }
 
@@ -79,11 +245,57 @@ enum WidgetTimelineLoader {
     }
 
     /// A chosen place is always loaded live (WeatherKit, then Open-Meteo). With no chosen
-    /// place the widget follows the app: the snapshot's own coordinates are loaded live.
-    /// A fresh App Group snapshot never skips that fetch. It is only the fallback when
-    /// the fetch fails inside the stale window, and only when it is this widget's place.
-    /// Only a snapshot that already represents the place is written back.
+    /// place the widget follows the phone's current location via CoreLocation, falling back
+    /// to the last device-location snapshot when location updates are unavailable.
+    /// A fresh App Group snapshot never skips a live weather fetch.
     static func load(place: WidgetPlace?) async -> Loaded {
+        if place == nil {
+            let storedDevice = WidgetSnapshotStore.loadDeviceLocation()
+            let cachedDevice = storedDevice ?? WidgetSnapshotStore.load()
+            if let fix = await WidgetDeviceLocation.current() {
+                let reused = cachedDevice.flatMap {
+                    WidgetTimelinePlan.shouldReusePlaceName(
+                        latitude: fix.latitude,
+                        longitude: fix.longitude,
+                        cachedLatitude: $0.latitude,
+                        cachedLongitude: $0.longitude,
+                        cachedName: $0.locationName
+                    ) ? $0.locationName : nil
+                }
+                let resolvedName: String?
+                if let reused {
+                    resolvedName = reused
+                } else {
+                    resolvedName = await WidgetReverseGeocoder.placeName(latitude: fix.latitude, longitude: fix.longitude)
+                }
+                let target = WidgetTimelinePlan.deviceLocationBase(
+                    latitude: fix.latitude,
+                    longitude: fix.longitude,
+                    resolvedName: resolvedName,
+                    cached: cachedDevice
+                )
+                return await refreshLive(
+                    base: target.base,
+                    writeBack: false,
+                    writeBackDevice: true,
+                    fallback: target.fallback,
+                    place: nil
+                )
+            }
+            switch WidgetTimelinePlan.decideTimeline(hasSnapshot: cachedDevice != nil, hasConfiguredPlace: false) {
+            case .refreshSnapshot:
+                guard let cachedDevice else { return Loaded(snapshot: nil, unavailablePlaceName: nil, outcome: .none) }
+                return await refreshLive(
+                    base: cachedDevice,
+                    writeBack: storedDevice == nil,
+                    writeBackDevice: storedDevice != nil,
+                    fallback: cachedDevice,
+                    place: nil
+                )
+            default:
+                return Loaded(snapshot: nil, unavailablePlaceName: nil, outcome: .none)
+            }
+        }
         let stored = WidgetSnapshotStore.load()
         let matches = stored.map { snapshotBelongsToWidget($0, place: place) } ?? false
         switch WidgetTimelinePlan.decideTimeline(hasSnapshot: stored != nil, hasConfiguredPlace: place != nil) {
@@ -123,12 +335,16 @@ enum WidgetTimelineLoader {
     private static func refreshLive(
         base: WidgetConditionsSnapshot,
         writeBack: Bool,
+        writeBackDevice: Bool = false,
         fallback: WidgetConditionsSnapshot?,
         place: WidgetPlace?
     ) async -> Loaded {
         if let refreshed = await WidgetCurrentRefresh.refresh(base) {
             if writeBack {
                 WidgetSnapshotStore.save(refreshed, reloadWidgets: false)
+            }
+            if writeBackDevice {
+                WidgetSnapshotStore.saveDeviceLocation(refreshed, reloadWidgets: false)
             }
             return Loaded(snapshot: refreshed, unavailablePlaceName: nil, outcome: .live)
         }
@@ -149,7 +365,7 @@ struct ConditionsWidget: Widget {
             ConditionsWidgetView(entry: entry)
         }
         .configurationDisplayName("Current conditions")
-        .description("Temperature, sky, and the next hours for a place you choose.")
+        .description("Temperature, sky, and the next hours for your current location or a place you choose.")
         .supportedFamilies([
             .systemSmall,
             .systemMedium,
@@ -235,16 +451,19 @@ struct MeteoconImage: View {
 }
 
 /// Faint white fill with a thin light border: the app's metric tile.
+/// Uniform continuous corners concentric with the iOS 27 widget shell (outer ~27pt minus padding).
 private struct WidgetTileBackground: ViewModifier {
     var fullColor: Bool
+    var cornerRadius: CGFloat
 
     func body(content: Content) -> some View {
         content.background {
             if fullColor {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                shape
                     .fill(Color.white.opacity(0.07))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        shape
                             .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                     }
             }
@@ -259,8 +478,6 @@ struct ConditionsWidgetView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
     @Environment(\.showsWidgetContainerBackground) private var showsBackground
     var entry: ConditionsEntry
-
-    static let legalURL = URL(string: "https://weatherkit.apple.com/legal-attribution.html")
 
     /// Full-color home widgets, and any accessory context that still paints a background.
     private var fullColor: Bool {
@@ -278,11 +495,11 @@ struct ConditionsWidgetView: View {
     private var contentPadding: EdgeInsets {
         switch family {
         case .systemSmall:
-            return EdgeInsets(top: 12, leading: 12, bottom: 10, trailing: 12)
+            return EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
         case .systemMedium:
-            return EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14)
+            return EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
         case .systemLarge:
-            return EdgeInsets(top: 16, leading: 16, bottom: 14, trailing: 16)
+            return EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
         case .accessoryRectangular:
             return EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)
         default:
@@ -375,13 +592,7 @@ struct ConditionsWidgetView: View {
                     .minimumScaleFactor(0.8)
             }
             Spacer(minLength: 0)
-            ViewThatFits(in: .vertical) {
-                VStack(alignment: .leading, spacing: 3) {
-                    summaryBar(snapshot)
-                    if snapshot.usesAppleWeather == true { attribution(link: false) }
-                }
-                summaryBar(snapshot)
-            }
+            summaryBar(snapshot)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken(snapshot))
@@ -389,15 +600,11 @@ struct ConditionsWidgetView: View {
 
     private func medium(_ snapshot: WidgetConditionsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(snapshot.locationName)
-                    .font(WidgetHorizon.placeFont(size: 17))
-                    .foregroundStyle(titleColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Spacer(minLength: 4)
-                if snapshot.usesAppleWeather == true { attribution(link: true) }
-            }
+            Text(snapshot.locationName)
+                .font(WidgetHorizon.placeFont(size: 17))
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             HStack(alignment: .center, spacing: 8) {
                 Text(degrees(snapshot.temperatureF))
                     .font(WidgetHorizon.tempFont(size: 38))
@@ -465,9 +672,6 @@ struct ConditionsWidgetView: View {
             }
             chipRow(snapshot)
             hourlySection(snapshot, columns: 5, rows: 2, showChance: true)
-            if snapshot.usesAppleWeather == true {
-                attribution(link: true)
-            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken(snapshot))
@@ -531,7 +735,7 @@ struct ConditionsWidgetView: View {
             }
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(WidgetTileBackground(fullColor: fullColor))
+            .modifier(WidgetTileBackground(fullColor: fullColor, cornerRadius: family == .systemLarge ? 14 : 15))
         } else {
             Color.clear
         }
@@ -601,7 +805,7 @@ struct ConditionsWidgetView: View {
 
     @ViewBuilder
     private var configurePrompt: some View {
-        let hint = "Touch and hold, tap Edit Widget, then pick a city or enter coordinates."
+        let hint = "Allow location access in Jaccuweather, or touch and hold and tap Edit Widget to pick a city."
         switch family {
         case .accessoryCircular:
             VStack(spacing: 0) {
@@ -688,20 +892,6 @@ struct ConditionsWidgetView: View {
 
     // MARK: Pieces
 
-    /// Apple Weather credit. The legal page link works in medium and large widgets only.
-    @ViewBuilder
-    private func attribution(link: Bool) -> some View {
-        let label = Text("Apple Weather")
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(fullColor ? WidgetHorizon.faint : mutedColor)
-            .lineLimit(1)
-        if link, let url = Self.legalURL {
-            Link(destination: url) { label }
-        } else {
-            label
-        }
-    }
-
     @ViewBuilder
     private func summaryBar(_ snapshot: WidgetConditionsSnapshot) -> some View {
         let bits = summaryBits(snapshot)
@@ -779,9 +969,6 @@ struct ConditionsWidgetView: View {
         }
         if let chance = snapshot.precipChance {
             parts.append("\(chance) percent chance of precipitation")
-        }
-        if snapshot.usesAppleWeather == true {
-            parts.append("Apple Weather")
         }
         return parts.joined(separator: ", ")
     }
