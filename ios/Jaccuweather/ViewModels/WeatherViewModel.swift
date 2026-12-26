@@ -1168,6 +1168,9 @@ final class WeatherViewModel {
             usesAppleWeather: currentFromAppleWeather ? true : nil,
             utcOffsetSeconds: weather?.utcOffset
         )
+        if followsDeviceLocation && !sessionPinsLocation && !holdingLastKnown {
+            WidgetSnapshotStore.saveDeviceLocation(snapshot, reloadWidgets: false)
+        }
         WidgetSnapshotStore.save(snapshot)
         // The Watch payload stays as it was: no hourly slots.
         var watchSnapshot = snapshot
