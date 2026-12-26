@@ -116,9 +116,12 @@ test('-ensemble fail launch flag is DEBUG only', () => {
   assert.match(release, /static var ensembleFail: Bool \{ false \}/);
 });
 
-test('OpenMeteoCreditLine omits the averaging sentence and keeps the unavailable note', () => {
+test('TabScreenScroll omits Open-Meteo credit and averaging text while keeping the unavailable note', () => {
   const src = read('Theme.swift');
-  const view = src.slice(src.indexOf('struct OpenMeteoCreditLine'), src.indexOf('struct TabScreenScroll'));
+  const view = src.slice(src.indexOf('struct TabScreenScroll'), src.indexOf('private struct PullRefreshInstaller'));
+  assert.equal(src.includes('struct OpenMeteoCreditLine'), false);
+  assert.equal(view.includes('Weather data by Open-Meteo.com'), false);
+  assert.equal(view.includes('CC BY 4.0'), false);
   assert.equal(view.includes('Ensemble values are averaged for display.'), false);
   assert.match(view, /if !model\.ensembleAvailable \{\s*Text\("Ensemble forecast is temporarily unavailable\."\)/);
   assert.match(read('Views/SettingsView.swift'), /The ensemble is used when it is available/);
