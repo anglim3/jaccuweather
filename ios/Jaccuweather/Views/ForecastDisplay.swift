@@ -133,7 +133,7 @@ enum ForecastDisplay {
         guard (validChance ?? 0) >= 10 || rainAmount >= 0.01 else { return nil }
         let amountText = rainAmount >= 0.01 ? compactInches(rainAmount, places: 2) : nil
         let spoken: String
-        if let chanceText, let amountText {
+        if let chanceText, amountText != nil {
             spoken = "\(chanceText), \(inches(rainAmount, places: 2).replacingOccurrences(of: " in", with: " inches")) rain"
         } else if amountText != nil {
             spoken = "\(inches(rainAmount, places: 2).replacingOccurrences(of: " in", with: " inches")) rain"
