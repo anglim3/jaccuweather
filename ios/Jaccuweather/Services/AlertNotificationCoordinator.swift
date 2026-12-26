@@ -1,4 +1,5 @@
 import Foundation
+import BackgroundTasks
 import UserNotifications
 
 enum AlertNotificationPreference: String {
@@ -151,6 +152,128 @@ enum AlertNotificationToggleResult {
     case denied
 }
 
+/// Schedules and runs lightweight iOS Background App Refresh checks for enabled local notifications.
+enum BackgroundNotificationRefresh {
+    static let taskIdentifier = "cloud.janglim.jaccuweather.refresh"
+    static let refreshInterval: TimeInterval = 15 * 60
+
+    static var anyNotificationEnabled: Bool {
+        AlertNotificationStore.preference == .on
+            || PrecipNotificationStore.preference == .on
+            || FreezeNotificationStore.isOn()
+            || WindGustNotificationStore.isOn()
+    }
+
+    static func syncSchedule() {
+        if anyNotificationEnabled {
+            let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
+            request.earliestBeginDate = Date(timeIntervalSinceNow: refreshInterval)
+            try? BGTaskScheduler.shared.submit(request)
+        } else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
+        }
+    }
+
+    static func runBackgroundRefresh() async {
+        syncSchedule()
+        guard anyNotificationEnabled else { return }
+        let place = await MainActor.run {
+            SavedPlace.current() ?? FavoritesStore().items.first
+        }
+        guard let place else { return }
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        switch status {
+        case .authorized, .provisional, .ephemeral:
+            break
+        default:
+            return
+        }
+
+        let wantAlerts = AlertNotificationStore.preference == .on
+        let wantPrecip = PrecipNotificationStore.preference == .on
+        let wantFreeze = FreezeNotificationStore.isOn()
+        let wantWind = WindGustNotificationStore.isOn()
+        let wantForecast = wantPrecip || wantFreeze || wantWind
+
+        async let alertsTask: AlertsLoad? = wantAlerts
+            ? AlertsService().load(latitude: place.latitude, longitude: place.longitude)
+            : nil
+        async let forecastTask: WeatherBundle? = wantForecast
+            ? (try? await WeatherService().forecast(latitude: place.latitude, longitude: place.longitude))
+            : nil
+
+        let (alertsResult, bundle) = await (alertsTask, forecastTask)
+        guard !Task.isCancelled else { return }
+
+        if wantAlerts, case let .list(alerts) = alertsResult {
+            await AlertNotificationCoordinator.shared.handleFreshAlerts(
+                alerts,
+                placeName: place.displayName,
+                allowPermissionPrompt: false
+            )
+        }
+
+        guard !Task.isCancelled, let bundle else { return }
+        let aligned = bundle.alignedToLocationHour()
+        let derived = await MainActor.run {
+            DerivedForecast.build(aligned, latitude: place.latitude, longitude: place.longitude)
+        }
+        guard !Task.isCancelled else { return }
+
+        if wantPrecip {
+            let placeKey = PrecipNotificationCopy.placeKey(latitude: place.latitude, longitude: place.longitude)
+            let samples = derived.hourly.prefix(48).map { row in
+                PrecipHourSample(
+                    time: row.time,
+                    clock: row.clock,
+                    precipChance: row.precipChance,
+                    precip: row.precip,
+                    snow: row.snow
+                )
+            }
+            let immediate = PrecipNotificationCopy.upcoming(
+                hours: Array(samples.prefix(PrecipNotificationCopy.lookaheadHours)),
+                placeKey: placeKey
+            )
+            let scheduled = PrecipNotificationCopy.scheduledNotices(
+                hours: samples,
+                placeKey: placeKey,
+                utcOffsetSeconds: aligned.utcOffset,
+                now: Date()
+            )
+            await AlertNotificationCoordinator.shared.handleFreshPrecip(
+                immediate,
+                scheduled: scheduled,
+                placeName: place.displayName,
+                placeKey: placeKey,
+                currentTime: derived.hourly.first?.time ?? ""
+            )
+        }
+
+        guard !Task.isCancelled else { return }
+        if wantFreeze {
+            await FreezeNotificationCoordinator.shared.handleForecast(
+                days: derived.daily.map(\.date),
+                lows: derived.daily.map(\.low),
+                placeName: place.displayName,
+                utcOffsetSeconds: aligned.utcOffset
+            )
+        }
+
+        guard !Task.isCancelled else { return }
+        if wantWind {
+            let windHours = derived.hourly.map {
+                WindHourSample(time: $0.time, clock: $0.clock, speed: $0.wind, gust: $0.windGust)
+            }
+            await WindGustNotificationCoordinator.shared.handleForecast(
+                hours: windHours,
+                placeName: place.displayName,
+                utcOffsetSeconds: aligned.utcOffset
+            )
+        }
+    }
+}
+
 /// Local notifications only. No push capability and no remote registration.
 @MainActor
 final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDelegate {
@@ -182,6 +305,7 @@ final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDele
     func setPrecipEnabled(_ enabled: Bool) async -> AlertNotificationToggleResult {
         if !enabled {
             PrecipNotificationStore.preference = .off
+            await cancelPendingScheduledPrecip()
             return .off
         }
         switch await authorizationStatus() {
@@ -205,10 +329,12 @@ final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDele
     /// a notice whose hour has passed or whose start the forecast dropped.
     func handleFreshPrecip(
         _ notice: PrecipStartNotice?,
+        scheduled: [ScheduledPrecipNotice] = [],
         placeName: String,
         placeKey: String,
         currentTime: String
     ) async {
+        await syncDeliveredPrecipKeys()
         let allowPost = PrecipNotificationStore.preference == .on
         let activeIdentifier = allowPost ? notice?.identifier : nil
         let cancelIDs = PrecipNotificationCopy.identifiersToCancel(
@@ -223,23 +349,37 @@ final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDele
             center.removePendingNotificationRequests(withIdentifiers: cancelIDs)
             PrecipNotificationStore.forgetPosted(cancelIDs)
         }
-        guard allowPost, let notice else { return }
-        guard !PrecipNotificationStore.notifiedIDs().contains(notice.dedupeKey) else { return }
+        await cancelPendingScheduledPrecip()
+        guard allowPost else { return }
+        let authorizedStatus: Bool
         switch await authorizationStatus() {
         case .authorized, .provisional, .ephemeral:
-            guard postingPrecipIDs.insert(notice.dedupeKey).inserted else { return }
-            let posted = await postPrecip(notice, placeName: placeName)
-            postingPrecipIDs.remove(notice.dedupeKey)
-            if posted {
-                PrecipNotificationStore.rememberNotified([notice.dedupeKey])
-                PrecipNotificationStore.rememberPosted(PrecipPostedRecord(
-                    identifier: notice.identifier,
-                    placeKey: placeKey,
-                    startTime: notice.startTime
-                ))
-            }
+            authorizedStatus = true
         default:
-            break
+            authorizedStatus = false
+        }
+        guard authorizedStatus else { return }
+
+        if let notice, !PrecipNotificationStore.notifiedIDs().contains(notice.dedupeKey) {
+            if postingPrecipIDs.insert(notice.dedupeKey).inserted {
+                let posted = await postPrecip(notice, placeName: placeName)
+                postingPrecipIDs.remove(notice.dedupeKey)
+                if posted {
+                    PrecipNotificationStore.rememberNotified([notice.dedupeKey])
+                    PrecipNotificationStore.rememberPosted(PrecipPostedRecord(
+                        identifier: notice.identifier,
+                        placeKey: placeKey,
+                        startTime: notice.startTime
+                    ))
+                }
+            }
+        }
+
+        let known = PrecipNotificationStore.notifiedIDs()
+        for item in scheduled where !known.contains(item.dedupeKey) {
+            let interval = item.fireDate.timeIntervalSinceNow
+            guard interval > 60 else { continue }
+            _ = await schedulePrecip(item, placeName: placeName, timeInterval: interval)
         }
     }
 
@@ -266,7 +406,11 @@ final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDele
     }
 
     /// Posts for alert ids that are active now and not already in UserDefaults.
-    func handleFreshAlerts(_ alerts: [NWSAlertFeature], placeName: String) async {
+    func handleFreshAlerts(
+        _ alerts: [NWSAlertFeature],
+        placeName: String,
+        allowPermissionPrompt: Bool = true
+    ) async {
         let pending = freshAlerts(in: alerts)
         guard !pending.isEmpty else { return }
         switch AlertNotificationStore.preference {
@@ -275,7 +419,7 @@ final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDele
         case .on:
             await deliverIfAuthorized(pending, placeName: placeName, askWhenUnset: false)
         case .unset:
-            await deliverIfAuthorized(pending, placeName: placeName, askWhenUnset: true)
+            await deliverIfAuthorized(pending, placeName: placeName, askWhenUnset: allowPermissionPrompt)
         }
         model?.reloadAlertNotificationPreference()
     }
@@ -420,7 +564,7 @@ final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDele
         let place = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !place.isEmpty { content.subtitle = place }
         content.sound = .default
-        content.userInfo = PrecipNotificationCopy.userInfo(startTime: notice.startTime)
+        content.userInfo = PrecipNotificationCopy.userInfo(startTime: notice.startTime, dedupeKey: notice.dedupeKey)
         let request = UNNotificationRequest(identifier: notice.identifier, content: content, trigger: nil)
         do {
             try await UNUserNotificationCenter.current().add(request)
@@ -439,6 +583,53 @@ final class AlertNotificationCoordinator: NSObject, UNUserNotificationCenterDele
         content.sound = .default
         content.userInfo = alert.notificationUserInfo()
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func syncDeliveredPrecipKeys() async {
+        let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
+        var keys: [String] = []
+        for notification in delivered {
+            let info = notification.request.content.userInfo
+            guard PrecipNotificationCopy.isForecastRoute(info),
+                  let key = info[PrecipNotificationCopy.dedupeKeyName] as? String,
+                  !key.isEmpty else { continue }
+            keys.append(key)
+        }
+        if !keys.isEmpty {
+            PrecipNotificationStore.rememberNotified(keys)
+        }
+    }
+
+    private func cancelPendingScheduledPrecip() async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests()
+        let ids = pending
+            .map(\.identifier)
+            .filter { $0.hasPrefix(PrecipNotificationCopy.scheduledIdentifierPrefix) }
+        guard !ids.isEmpty else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    private func schedulePrecip(
+        _ notice: ScheduledPrecipNotice,
+        placeName: String,
+        timeInterval: TimeInterval
+    ) async -> Bool {
+        let content = UNMutableNotificationContent()
+        content.title = PrecipNotificationCopy.title(kind: notice.kind)
+        content.body = PrecipNotificationCopy.body(placeName: placeName, time: notice.startTime, clock: notice.clock)
+        let place = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !place.isEmpty { content.subtitle = place }
+        content.sound = .default
+        content.userInfo = PrecipNotificationCopy.userInfo(startTime: notice.startTime, dedupeKey: notice.dedupeKey)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, timeInterval), repeats: false)
+        let request = UNNotificationRequest(identifier: notice.identifier, content: content, trigger: trigger)
         do {
             try await UNUserNotificationCenter.current().add(request)
             return true

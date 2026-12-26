@@ -37,11 +37,22 @@ struct PrecipPostedRecord: Codable, Equatable {
     var startTime: String
 }
 
+struct ScheduledPrecipNotice: Equatable {
+    var kind: PrecipKind
+    var startTime: String
+    var clock: String
+    var dedupeKey: String
+    var identifier: String
+    var fireDate: Date
+}
+
 /// Title, body, and start-hour selection for local precipitation notifications.
 enum PrecipNotificationCopy {
     static let probabilityThreshold = 50
     static let lookaheadHours = 6
     static let routeKey = "openForecast"
+    static let dedupeKeyName = "dedupeKey"
+    static let scheduledIdentifierPrefix = "precip.sched."
     static let sampleIdentifier = "debug-sample-precip"
 
     /// Row 0 is the current hour. A positive precip or snow amount there means
@@ -88,8 +99,51 @@ enum PrecipNotificationCopy {
         return "Sample. Around 3:00 PM. This is not a live forecast."
     }
 
-    static func userInfo(startTime: String) -> [String: String] {
-        [routeKey: "forecast", "startTime": startTime]
+    static func userInfo(startTime: String, dedupeKey: String? = nil) -> [String: String] {
+        var info = [routeKey: "forecast", "startTime": startTime]
+        if let dedupeKey = cleaned(dedupeKey) {
+            info[dedupeKeyName] = dedupeKey
+        }
+        return info
+    }
+
+    /// Up to 2 future dry-to-precip onset notices beyond the immediate lookahead window,
+    /// scheduled to fire 1 hour before each onset hour.
+    static func scheduledNotices(
+        hours: [PrecipHourSample],
+        placeKey: String,
+        utcOffsetSeconds: Int,
+        now: Date
+    ) -> [ScheduledPrecipNotice] {
+        guard let place = cleaned(placeKey) else { return [] }
+        let upper = min(hours.count, 48)
+        guard upper > lookaheadHours else { return [] }
+        var results: [ScheduledPrecipNotice] = []
+        var seen = Set<String>()
+        for index in lookaheadHours..<upper {
+            let prev = hours[index - 1]
+            let current = hours[index]
+            guard !isPrecipitating(prev), !crossesThreshold(prev), crossesThreshold(current) else { continue }
+            let hour = hourKey(current.time)
+            guard !hour.isEmpty else { continue }
+            let key = "\(place)|\(hour)"
+            guard seen.insert(key).inserted else { continue }
+            guard let onset = absoluteDate(localISO: current.time, utcOffsetSeconds: utcOffsetSeconds) else { continue }
+            let fireDate = onset.addingTimeInterval(-3600)
+            guard fireDate > now.addingTimeInterval(60) else { continue }
+            let clock = cleaned(current.clock) ?? clockFrom(current.time) ?? ""
+            let identifier = "\(scheduledIdentifierPrefix)\(place).\(hour.replacingOccurrences(of: "-", with: ""))"
+            results.append(ScheduledPrecipNotice(
+                kind: kind(of: current),
+                startTime: current.time,
+                clock: clock,
+                dedupeKey: key,
+                identifier: identifier,
+                fireDate: fireDate
+            ))
+            if results.count >= 2 { break }
+        }
+        return results
     }
 
     static func isForecastRoute(_ info: [AnyHashable: Any]) -> Bool {
@@ -173,6 +227,43 @@ enum PrecipNotificationCopy {
     private static func clockFrom(_ time: String) -> String? {
         guard let parts = parseHourMinute(time) else { return nil }
         return clockLabel(hour: parts.hour, minute: parts.minute)
+    }
+
+    static func absoluteDate(localISO: String, utcOffsetSeconds: Int) -> Date? {
+        let trimmed = localISO.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 13 else { return nil }
+        let datePart = String(trimmed.prefix(10))
+        let datePieces = datePart.split(separator: "-")
+        guard datePieces.count == 3,
+              let year = Int(datePieces[0]),
+              let month = Int(datePieces[1]),
+              let day = Int(datePieces[2]),
+              (1...12).contains(month),
+              (1...31).contains(day) else { return nil }
+        let hour: Int
+        let minute: Int
+        if let hm = parseHourMinute(trimmed) {
+            hour = hm.hour
+            minute = hm.minute
+        } else if trimmed.count >= 13,
+                  let tRange = trimmed.range(of: "T"),
+                  let parsedHour = Int(trimmed[tRange.upperBound...].prefix(2)),
+                  (0..<24).contains(parsedHour) {
+            hour = parsedHour
+            minute = 0
+        } else {
+            return nil
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        var parts = DateComponents()
+        parts.year = year
+        parts.month = month
+        parts.day = day
+        parts.hour = hour
+        parts.minute = minute
+        guard let utc = calendar.date(from: parts) else { return nil }
+        return utc.addingTimeInterval(TimeInterval(-utcOffsetSeconds))
     }
 
     private static func parseHourMinute(_ time: String) -> (hour: Int, minute: Int)? {

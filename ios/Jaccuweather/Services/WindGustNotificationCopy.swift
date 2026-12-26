@@ -32,6 +32,17 @@ struct WindGustNotice: Equatable {
     var identifier: String
 }
 
+struct ScheduledWindNotice: Equatable {
+    var hourKey: String
+    var mph: Double
+    var usesGust: Bool
+    var startClock: String
+    var endClock: String
+    var dedupeKey: String
+    var identifier: String
+    var fireDate: Date
+}
+
 /// Title, body, hour selection, and dedupe for local high-wind notices.
 /// Hourly `wind_speed_10m` and `wind_gusts_10m` are already miles per hour.
 /// Open-Meteo stamps are place-local wall times; `utc_offset_seconds` places them
@@ -44,6 +55,7 @@ enum WindGustNotificationCopy {
     static let sampleKey = "windGustSample"
     static let hourKeyName = "windHour"
     static let dedupeKeyName = "windKey"
+    static let scheduledIdentifierPrefix = "jaccuweather.wind.sched."
     static let openedForecast = Notification.Name("jaccuweather.windGust.openForecast")
 
     static func reading(speed: Double?, gust: Double?) -> WindReading? {
@@ -83,6 +95,50 @@ enum WindGustNotificationCopy {
             return "-"
         }
         return "jaccuweather.wind.\(String(slug.prefix(120)))"
+    }
+
+    static func scheduledNotificationIdentifier(for key: String) -> String {
+        let slug = key.lowercased().map { character -> Character in
+            if character.isLetter || character.isNumber || character == "-" { return character }
+            return "-"
+        }
+        return "\(scheduledIdentifierPrefix)\(String(slug.prefix(120)))"
+    }
+
+    /// If there is no immediate high-wind onset within the first 24 hours, schedules one
+    /// notice for the first 40+ mph hour in hours 24..<min(count, 48), firing 6 hours prior.
+    static func scheduledNotice(
+        hours: [WindHourSample],
+        placeName: String,
+        utcOffsetSeconds: Int,
+        now: Date
+    ) -> ScheduledWindNotice? {
+        guard upcoming(hours: hours, placeName: placeName, now: now, utcOffsetSeconds: utcOffsetSeconds) == nil else {
+            return nil
+        }
+        let upper = min(hours.count, 48)
+        guard upper > lookaheadHours else { return nil }
+        for index in lookaheadHours..<upper {
+            let sample = hours[index]
+            guard let start = absoluteDate(localISO: sample.time, utcOffsetSeconds: utcOffsetSeconds) else { continue }
+            guard let hourKey = hourKey(sample.time) else { continue }
+            guard let reading = reading(speed: sample.speed, gust: sample.gust), reading.mph >= thresholdMph else { continue }
+            let fireDate = start.addingTimeInterval(-6 * 3600)
+            guard fireDate > now.addingTimeInterval(60) else { continue }
+            let clocks = clocks(for: sample)
+            let key = dedupeKey(placeName: placeName, hourKey: hourKey)
+            return ScheduledWindNotice(
+                hourKey: hourKey,
+                mph: reading.mph,
+                usesGust: reading.usesGust,
+                startClock: clocks.start,
+                endClock: clocks.end,
+                dedupeKey: key,
+                identifier: scheduledNotificationIdentifier(for: key),
+                fireDate: fireDate
+            )
+        }
+        return nil
     }
 
     /// First hour that has not ended, starts within the next 24 hours, and whose

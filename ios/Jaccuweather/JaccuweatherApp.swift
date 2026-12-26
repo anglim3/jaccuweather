@@ -77,9 +77,13 @@ struct JaccuweatherApp: App {
                         Task { await model.handleBecameActive() }
                     } else if phase == .background {
                         WatchSessionBridge.shared.prepareForBackground()
+                        BackgroundNotificationRefresh.syncSchedule()
                     }
                 }
         }
         .handlesExternalEvents(matching: ["*"])
+        .backgroundTask(.appRefresh(BackgroundNotificationRefresh.taskIdentifier)) {
+            await BackgroundNotificationRefresh.runBackgroundRefresh()
+        }
     }
 }
