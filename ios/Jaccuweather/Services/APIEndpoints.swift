@@ -19,7 +19,7 @@ enum APIEndpoints {
     static let hourlyVars = [
         "temperature_2m", "relative_humidity_2m", "weather_code", "wind_speed_10m",
         "wind_direction_10m", "wind_gusts_10m", "precipitation_probability", "precipitation",
-        "snowfall", "surface_pressure", "cloud_cover", "cloud_cover_low", "cloud_cover_mid",
+        "snowfall", "snow_depth", "surface_pressure", "cloud_cover", "cloud_cover_low", "cloud_cover_mid",
         "cloud_cover_high", "shortwave_radiation", "is_day", "apparent_temperature",
         "dew_point_2m", "uv_index"
     ].joined(separator: ",")
