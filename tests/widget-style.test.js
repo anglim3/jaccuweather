@@ -165,10 +165,10 @@ test('generate-xcodeproj.js adds the folder to the widget Resources phase only',
 });
 
 test('version, build, team, and Watch targets are untouched', () => {
-  assert.match(generator, /marketingVersion = '0\.6\.4'/);
-  assert.ok(pbxproj.includes('CURRENT_PROJECT_VERSION = 18;'));
-  assert.ok(!/CURRENT_PROJECT_VERSION = (?!18;)/.test(pbxproj));
-  assert.ok(!/MARKETING_VERSION = (?!0\.6\.4;)/.test(pbxproj));
+  assert.match(generator, /marketingVersion = '0\.7'/);
+  assert.ok(pbxproj.includes('CURRENT_PROJECT_VERSION = 24;'));
+  assert.ok(!/CURRENT_PROJECT_VERSION = (?!24;)/.test(pbxproj));
+  assert.ok(!/MARKETING_VERSION = (?!0\.7;)/.test(pbxproj));
   assert.ok(!/DEVELOPMENT_TEAM = "[A-Za-z0-9]+"/.test(pbxproj));
   // WeatherKitClient is compiled by the app and the iPhone widget only: two build files.
   const kitBuilds = pbxproj.match(/WeatherKitClient\.swift in Sources \*\/ = \{isa = PBXBuildFile/g);
