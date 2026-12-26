@@ -1402,6 +1402,66 @@ private struct DailyDetailList: View, Equatable {
     }
 }
 
+private struct PrecipDropShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let midX = rect.midX
+        var path = Path()
+        path.move(to: CGPoint(x: midX, y: rect.minY + h * 0.06))
+        path.addCurve(
+            to: CGPoint(x: rect.minX + w * 0.14, y: rect.minY + h * 0.62),
+            control1: CGPoint(x: midX - w * 0.08, y: rect.minY + h * 0.28),
+            control2: CGPoint(x: rect.minX + w * 0.14, y: rect.minY + h * 0.44)
+        )
+        path.addCurve(
+            to: CGPoint(x: midX, y: rect.maxY - h * 0.06),
+            control1: CGPoint(x: rect.minX + w * 0.14, y: rect.minY + h * 0.82),
+            control2: CGPoint(x: midX - w * 0.18, y: rect.maxY - h * 0.06)
+        )
+        path.addCurve(
+            to: CGPoint(x: rect.maxX - w * 0.14, y: rect.minY + h * 0.62),
+            control1: CGPoint(x: midX + w * 0.18, y: rect.maxY - h * 0.06),
+            control2: CGPoint(x: rect.maxX - w * 0.14, y: rect.minY + h * 0.82)
+        )
+        path.addCurve(
+            to: CGPoint(x: midX, y: rect.minY + h * 0.06),
+            control1: CGPoint(x: rect.maxX - w * 0.14, y: rect.minY + h * 0.44),
+            control2: CGPoint(x: midX + w * 0.08, y: rect.minY + h * 0.28)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct PrecipSnowflakeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) * 0.44
+        let branchOffset = r * 0.56
+        let branchLength = r * 0.30
+        var path = Path()
+        for index in 0..<6 {
+            let angle = (Double(index) * 60.0 + 30.0) * .pi / 180.0
+            let dx = CGFloat(cos(angle))
+            let dy = CGFloat(sin(angle))
+            path.move(to: center)
+            path.addLine(to: CGPoint(x: center.x + dx * r, y: center.y + dy * r))
+
+            let base = CGPoint(x: center.x + dx * branchOffset, y: center.y + dy * branchOffset)
+            for delta in [-48.0, 48.0] {
+                let bAngle = angle + delta * .pi / 180.0
+                path.move(to: base)
+                path.addLine(to: CGPoint(
+                    x: base.x + CGFloat(cos(bAngle)) * branchLength,
+                    y: base.y + CGFloat(sin(bAngle)) * branchLength
+                ))
+            }
+        }
+        return path
+    }
+}
+
 private struct DailyDayCard: View, Equatable {
     let day: DayRow
     let span: ClosedRange<Double>
@@ -1512,14 +1572,44 @@ private struct DailyDayCard: View, Equatable {
 
     private var precipCue: some View {
         let cue = ForecastDisplay.precipCue(chance: day.precipChance, amount: day.precip, snow: day.snowSum)
-        return Text(cue ?? " ")
-            .font(ForecastType.cue)
-            .monospacedDigit()
-            .foregroundStyle(theme.muted)
-            .lineLimit(2)
-            .minimumScaleFactor(0.8)
-            .opacity(cue == nil ? 0 : 1)
-            .accessibilityHidden(true)
+        return Group {
+            if let cue {
+                HStack(alignment: .center, spacing: 4) {
+                    Group {
+                        if cue.kind == .snow {
+                            PrecipSnowflakeShape()
+                                .stroke(theme.text, style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+                        } else {
+                            PrecipDropShape()
+                                .fill(theme.accent)
+                        }
+                    }
+                    .frame(width: 11, height: 11)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let chanceText = cue.chanceText {
+                            Text(chanceText)
+                                .font(ForecastType.cue)
+                                .foregroundStyle(cue.kind == .snow ? theme.text : theme.muted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        if let amountText = cue.amountText {
+                            Text(amountText)
+                                .font(ForecastType.valueNote)
+                                .foregroundStyle(cue.kind == .snow ? theme.text : theme.muted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                    }
+                    .monospacedDigit()
+                }
+            } else {
+                Color.clear
+                    .frame(height: 1)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     private var lowLabel: some View {
@@ -1554,7 +1644,7 @@ private struct DailyDayCard: View, Equatable {
     private var summarySpoken: String {
         let high = ForecastDisplay.temperature(day.high)
         let low = ForecastDisplay.temperature(day.low)
-        let cue = ForecastDisplay.precipCue(chance: day.precipChance, amount: day.precip, snow: day.snowSum)
+        let cue = ForecastDisplay.precipCue(chance: day.precipChance, amount: day.precip, snow: day.snowSum)?.spoken
         let state = expanded ? "expanded" : "collapsed"
         return [day.fullLabel, day.summary, "high \(high)", "low \(low)", cue, state]
             .compactMap { $0 }

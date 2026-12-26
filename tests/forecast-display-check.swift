@@ -56,11 +56,45 @@ func run() {
     check(!tide.contains("15:"), "tide readout is not 24-hour")
     check(ForecastDisplay.clock(hour: 0, minute: 0, dropZeroMinutes: false) == "12:00 AM", "tide midnight keeps minutes")
 
+    check(ForecastDisplay.compactInches(0) == "0\"", "compact zero is 0\"")
+    check(ForecastDisplay.compactInches(0.004) == "0\"", "compact trace under 0.005 is 0\"")
+    check(ForecastDisplay.compactInches(0.07) == "0.07\"", "compact rain uses quote mark")
+    check(ForecastDisplay.compactInches(0.1, places: 1) == "0.1\"", "compact snow uses one decimal and quote mark")
+    check(ForecastDisplay.compactInches(2.0, places: 1) == "2.0\"", "compact whole snow keeps one decimal")
+    check(ForecastDisplay.compactInches(nil) == "—", "compact nil stays dash")
+
     check(ForecastDisplay.precipCue(chance: 0, amount: 0, snow: 0) == nil, "a dry day stays off the collapsed row")
     check(ForecastDisplay.precipCue(chance: 2, amount: 0.004, snow: 0) == nil, "a trace under 0.01 in stays off the row")
-    check(ForecastDisplay.precipCue(chance: 48, amount: 0.07, snow: 0) == "48%", "a real chance is the glance cue")
-    check(ForecastDisplay.precipCue(chance: 2, amount: 0.07, snow: 0) == "0.07 in", "measurable rain shows the amount when the chance is small")
-    check(ForecastDisplay.precipCue(chance: 80, amount: 0.2, snow: 0.4) == "0.4 in snow", "snow replaces the rain cue")
+    check(
+        ForecastDisplay.precipCue(chance: 48, amount: 0.07, snow: 0)
+            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "48%", amountText: "0.07\"", spoken: "48%, 0.07 inches rain"),
+        "rain shows both percentage and amount"
+    )
+    check(
+        ForecastDisplay.precipCue(chance: 18, amount: 0, snow: 0)
+            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "18%", amountText: nil, spoken: "18% chance of rain"),
+        "rain chance only omits amount"
+    )
+    check(
+        ForecastDisplay.precipCue(chance: 8, amount: 0.03, snow: 0)
+            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "8%", amountText: "0.03\"", spoken: "8%, 0.03 inches rain"),
+        "measurable rain with low positive chance shows both"
+    )
+    check(
+        ForecastDisplay.precipCue(chance: nil, amount: 0.07, snow: 0)
+            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: nil, amountText: "0.07\"", spoken: "0.07 inches rain"),
+        "measurable rain with nil chance omits percentage"
+    )
+    check(
+        ForecastDisplay.precipCue(chance: 80, amount: 0.2, snow: 0.4)
+            == ForecastDisplay.PrecipCue(kind: .snow, chanceText: "80%", amountText: "0.4\"", spoken: "80%, 0.4 inches snow"),
+        "snow shows snowflake kind, percentage, and snow amount"
+    )
+    check(
+        ForecastDisplay.precipCue(chance: nil, amount: 0, snow: 0.1)
+            == ForecastDisplay.PrecipCue(kind: .snow, chanceText: nil, amountText: "0.1\"", spoken: "0.1 inches snow"),
+        "snow with nil chance omits percentage"
+    )
 
     check(ForecastDisplay.inches(0) == "0 in", "zero is 0 in")
     check(ForecastDisplay.inches(0.07) == "0.07 in", "rain uses inches, not a quote mark")
