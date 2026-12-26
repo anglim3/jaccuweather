@@ -40,8 +40,8 @@
          } else {
              result[i] = averageEnsembleValues(memberValues);
          }
-@@ -363,14 +382,14 @@
-     return probability;
+@@ -434,14 +453,14 @@
+     return hourlyRaw;
  }
  
 -function nearestTimeIndex(times, targetDate) {
@@ -58,7 +58,7 @@
          if (!Number.isFinite(timeMs)) continue;
          const delta = Math.abs(timeMs - targetMs);
          if (delta < bestDelta) {
-@@ -468,6 +487,8 @@
+@@ -539,6 +558,8 @@
          { source: 'relative_humidity_2m', target: 'relative_humidity_2m', strategy: 'average' },
          { source: 'weather_code', target: 'weather_code', strategy: 'medianFloor', excludeMember: true },
          { source: 'wind_speed_10m', target: 'wind_speed_10m', strategy: 'average' },
@@ -67,7 +67,7 @@
          { source: 'precipitation_probability', target: 'precipitation_probability', strategy: 'average', excludeMember: true },
          { source: 'precipitation', target: 'precipitation', strategy: 'average' },
          { source: 'snowfall', target: 'snowfall', strategy: 'average' },
-@@ -486,6 +507,8 @@
+@@ -557,6 +578,8 @@
          temperature_2m: { decimals: 0 },
          relative_humidity_2m: { decimals: 0 },
          wind_speed_10m: { decimals: 1 },
@@ -76,7 +76,7 @@
          precipitation_probability: { decimals: 0 },
          precipitation: { decimals: 2, clampAbsBelow: 0.01 },
          snowfall: { decimals: 2, clampAbsBelow: 0.1 },
-@@ -624,6 +647,8 @@
+@@ -710,6 +733,8 @@
      if (!normalized.hourly_units.temperature_2m) normalized.hourly_units.temperature_2m = '°F';
      if (!normalized.hourly_units.relative_humidity_2m) normalized.hourly_units.relative_humidity_2m = '%';
      if (!normalized.hourly_units.wind_speed_10m) normalized.hourly_units.wind_speed_10m = 'mp/h';
