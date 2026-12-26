@@ -41,13 +41,15 @@ test('Weekly Snow Totals card renders a Swift Charts bar chart and gates -demoSn
   assert.match(publishSnow, /#if DEBUG[\s\S]*LaunchArgs\.demoSnow[\s\S]*demoSnowSummary\(\)/);
 });
 
-test('Now footer omits ensemble averaging note and MoonSheet omits offset commentary', () => {
-  const credit = theme.slice(
-    theme.indexOf('struct OpenMeteoCreditLine'),
-    theme.indexOf('struct TabScreenScroll')
+test('Now footer omits OpenMeteoCreditLine and keeps ensemble-unavailable-note', () => {
+  assert.equal(theme.includes('struct OpenMeteoCreditLine'), false);
+  const scroll = theme.slice(
+    theme.indexOf('struct TabScreenScroll'),
+    theme.indexOf('private struct PullRefreshInstaller')
   );
-  assert.equal(credit.includes('Ensemble values are averaged for display.'), false);
-  assert.match(credit, /ensemble-unavailable-note/);
+  assert.equal(scroll.includes('Ensemble values are averaged for display.'), false);
+  assert.equal(scroll.includes('Weather data by Open-Meteo.com'), false);
+  assert.match(scroll, /ensemble-unavailable-note/);
 
   const moonSheet = sheets.slice(sheets.indexOf('struct MoonSheet'));
   assert.equal(moonSheet.includes('utc_offset_seconds'), false);

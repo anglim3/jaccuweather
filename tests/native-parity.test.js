@@ -232,7 +232,8 @@ test('website keeps Ventusky; iOS radar uses NOAA mosaics only', () => {
   assert.match(settings, /CC BY 4.0/);
   assert.match(settings, /NOAA \/ NWS disclaimer/);
   const credit = fs.readFileSync(path.join(root, 'ios/Jaccuweather/Theme.swift'), 'utf8');
-  assert.match(credit, /Weather data by Open-Meteo.com/);
+  assert.doesNotMatch(credit, /Weather data by Open-Meteo\.com/);
+  assert.doesNotMatch(credit, /CC BY 4\.0/);
   const alerts = fs.readFileSync(path.join(root, 'ios/Jaccuweather/Views/CurrentConditionsView.swift'), 'utf8');
   assert.match(alerts, /Alerts from NOAA \/ NWS/);
   const noaa = fs.readFileSync(path.join(root, 'ios/Jaccuweather/Services/NOAARadarModel.swift'), 'utf8');

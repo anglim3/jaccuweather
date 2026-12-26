@@ -44,9 +44,14 @@ test('inner control buttons use stat glass', () => {
     assert.ok(i >= 0, label);
     return src.slice(i, i + 500);
   };
-  const a = near(s, 'Save and refresh');
+  const a = near(s, 'Post sample notification');
   assert.match(a, /\.jwGlass\(\.stat\)/);
-  assert.doesNotMatch(a.split('Clear stored keys')[0], /\.jwGlass\(\.panel\)/);
+  assert.doesNotMatch(a.split('Post sample precipitation')[0], /\.jwGlass\(\.panel\)/);
+  const picker = near(s, 'appearanceChoice(.dark');
+  assert.match(picker, /\.jwGlass\(\.stat\)/);
+  for (const removed of ['On this device', 'Google Pollen API key', 'Tomorrow.io API key', 'NWS User-Agent', 'Save and refresh', 'Clear stored keys']) {
+    assert.equal(s.includes(removed), false, `removed from SettingsView: ${removed}`);
+  }
   const b = near(w, '"Continue"');
   assert.match(b, /\.jwGlass\(\.stat\)/);
   assert.doesNotMatch(b, /\.jwGlass\(\.panel\)/);

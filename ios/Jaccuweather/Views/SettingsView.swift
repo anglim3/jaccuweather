@@ -5,10 +5,6 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var googleKey = ""
-    @State private var tomorrowKey = ""
-    @State private var nwsAgent = ""
-    @State private var savedNote = ""
     @State private var alertOn = false
     @State private var precipOn = false
     @State private var freezeOn = false
@@ -236,80 +232,10 @@ struct SettingsView: View {
                     }
                     #endif
 
-                    WeatherCard(title: "On this device", titleStyle: .section) {
-                        Text("Keys stay in this device’s Keychain. Blank pollen keys keep the Open-Meteo fallback. Nothing here is written into the project.")
-                            .font(.footnote)
-                            .foregroundStyle(theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    WeatherCard(title: "Pollen", titleStyle: .section) {
-                        field("Google Pollen API key") {
-                            SecureField("Paste key", text: $googleKey)
-                                .textContentType(.password)
-                        }
-                        field("Tomorrow.io API key") {
-                            SecureField("Paste key", text: $tomorrowKey)
-                                .textContentType(.password)
-                        }
-                        HStack {
-                            Text("Next fetch")
-                                .font(.subheadline)
-                                .foregroundStyle(theme.muted)
-                            Spacer(minLength: 12)
-                            Text(previewSource)
-                                .font(.footnote)
-                                .multilineTextAlignment(.trailing)
-                                .foregroundStyle(theme.text)
-                        }
-                        .padding(.top, 4)
-                    }
-
-                    WeatherCard(title: "NWS User-Agent", titleStyle: .section) {
-                        field("User-Agent") {
-                            TextField("Contact you control", text: $nwsAgent, axis: .vertical)
-                                .lineLimit(2...4)
-                        }
-                        Text("api.weather.gov requires an identifying User-Agent. Use a contact you control. The built-in default has no email address.")
-                            .font(.footnote)
-                            .foregroundStyle(theme.faint)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    VStack(spacing: 10) {
-                        Button { save(refresh: true) } label: {
-                            Text("Save and refresh")
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(theme.accent)
-                        .jwGlass(.stat)
-
-                        Button { clearStored() } label: {
-                            Text("Clear stored keys")
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(JWTone.red)
-                        .jwGlass(.stat)
-                    }
-
-                    if !savedNote.isEmpty {
-                        Text(savedNote)
-                            .font(.footnote)
-                            .foregroundStyle(theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 4)
-                    }
                 }
                 .padding(16)
                 .padding(.bottom, 12)
             }
-            .scrollDismissesKeyboard(.interactively)
             .jwScreenChrome()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -322,7 +248,6 @@ struct SettingsView: View {
                 WhatsNewSheet(store: WhatsNewStore(currentVersion: WhatsNewStore.bundleVersion))
             }
             .onAppear {
-                load()
                 alertOn = model.alertNotificationsOn
                 precipOn = model.precipNotificationsOn
                 freezeOn = model.freezeNotificationsOn
@@ -374,7 +299,7 @@ struct SettingsView: View {
 
     private var dataSourcesCard: some View {
         WeatherCard(title: "Data sources", titleStyle: .section) {
-            Text("Current conditions and next-hour precipitation come from Apple Weather when it is available. Forecasts, air quality, and the pollen fallback come from Open-Meteo. The ensemble is used when it is available, and its values are averaged for display.")
+            Text("Current conditions and next-hour precipitation come from Apple Weather when it is available. Forecasts, air quality, and pollen come from Open-Meteo. The ensemble is used when it is available, and its values are averaged for display.")
                 .font(.footnote)
                 .foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -462,59 +387,4 @@ struct SettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(theme.muted)
-            content()
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .font(.body)
-                .foregroundStyle(theme.text)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .jwGlass(.stat)
-        }
-    }
-
-    private var previewSource: String {
-        let google = googleKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tomorrow = tomorrowKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !google.isEmpty { return "Google → Tomorrow → Open-Meteo" }
-        if !tomorrow.isEmpty { return "Tomorrow → Open-Meteo" }
-        return "Open-Meteo"
-    }
-
-    private func load() {
-        googleKey = KeychainStore.string(for: KeychainStore.googlePollenKey) ?? ""
-        tomorrowKey = KeychainStore.string(for: KeychainStore.tomorrowKey) ?? ""
-        nwsAgent = KeychainStore.string(for: KeychainStore.nwsUserAgentKey) ?? Secrets.nwsUserAgent
-    }
-
-    private func save(refresh: Bool) {
-        KeychainStore.set(googleKey, for: KeychainStore.googlePollenKey)
-        KeychainStore.set(tomorrowKey, for: KeychainStore.tomorrowKey)
-        let agent = nwsAgent.trimmingCharacters(in: .whitespacesAndNewlines)
-        if agent.isEmpty || agent == Secrets.defaultNWSUserAgent {
-            KeychainStore.delete(KeychainStore.nwsUserAgentKey)
-        } else {
-            KeychainStore.set(agent, for: KeychainStore.nwsUserAgentKey)
-        }
-        load()
-        savedNote = "Saved on this device. Pollen path: \(Secrets.pollenSourceLabel)."
-        if refresh {
-            Task { await model.refresh() }
-        }
-    }
-
-    private func clearStored() {
-        KeychainStore.delete(KeychainStore.googlePollenKey)
-        KeychainStore.delete(KeychainStore.tomorrowKey)
-        KeychainStore.delete(KeychainStore.nwsUserAgentKey)
-        load()
-        savedNote = "Keychain cleared. Pollen uses Open-Meteo until you add a key."
-        Task { await model.refresh() }
-    }
 }
