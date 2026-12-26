@@ -14,19 +14,20 @@ const theme = read('ios/Jaccuweather/Theme.swift');
 const sheets = read('ios/Jaccuweather/Views/MethodologySheets.swift');
 const forecastView = read('ios/Jaccuweather/Views/ForecastView.swift');
 
-test('Weekly Snow Totals card renders simplified text-only summary and gates -demoSnow to DEBUG', () => {
-  assert.doesNotMatch(currentView, /^import Charts/m);
-  assert.doesNotMatch(currentView, /\bsnowChart\b|\bBarMark\b|weekly-snow-chart|\bsnowDayLabel\b/);
+test('Weekly Snow Totals card renders bar chart without daily list and gates -demoSnow to DEBUG', () => {
+  assert.match(currentView, /^import Charts/m);
   const snowSection = currentView.slice(
     currentView.indexOf('private func snowCard'),
     currentView.indexOf('private var moonCard')
   );
+  assert.match(snowSection, /\bChart\s*\{/);
+  assert.match(snowSection, /\bBarMark\(/);
+  assert.match(snowSection, /accessibilityIdentifier\("weekly-snow-chart"\)/);
+  assert.match(snowSection, /\.jwChartYAxisUnit\("in",/);
   assert.match(snowSection, /accessibilityIdentifier\("weekly-snow-card"\)/);
-  assert.match(snowSection, /snowPeriod\(period\)/);
-  assert.match(snowSection, /period\.headline/);
-  assert.match(snowSection, /period\.breakdown/);
   assert.match(snowSection, /accessibilityIdentifier\("weekly-snow-nws"\)/);
-  assert.match(snowSection, /Divider\(\)/);
+  assert.doesNotMatch(snowSection, /\bsnowPeriod\b|period\.breakdown/);
+  assert.match(snowSection, /\.chartXScale\(domain:\s*-0\.5\.\.\.\(Double\(days\.count\)\s*-\s*0\.5\)\)/);
 
   const debugBlock = appSwift.slice(appSwift.indexOf('#if DEBUG'), appSwift.indexOf('#else'));
   const releaseBlock = appSwift.slice(appSwift.indexOf('#else'), appSwift.indexOf('#endif'));

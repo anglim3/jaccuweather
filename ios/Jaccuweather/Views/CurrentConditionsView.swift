@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct CurrentConditionsView: View {
@@ -208,14 +209,24 @@ struct CurrentConditionsView: View {
     }
 
     private func snowCard(_ snow: WeeklySnowSummary) -> some View {
-        WeatherCard(title: "Weekly Snow Totals") {
+        let snowDays = snow.periods.flatMap(\.days)
+        let totalInches = snowDays.reduce(0) { $0 + $1.inches }
+        return WeatherCard(title: "") {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(snow.periods.enumerated()), id: \.element.id) { index, period in
-                    if index > 0 {
-                        Divider()
-                            .overlay(theme.chipStroke)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Weekly Snow Totals")
+                        .jwSectionHeader()
+                    Spacer(minLength: 8)
+                    if !snowDays.isEmpty {
+                        Text(String(format: "%.1f in", totalInches))
+                            .font(JWFont.dayName)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.text)
+                            .accessibilityIdentifier("weekly-snow-total")
                     }
-                    snowPeriod(period)
+                }
+                if !snowDays.isEmpty {
+                    snowChart(snowDays)
                 }
                 if let nwsLine = snow.nwsLine {
                     Text(nwsLine)
@@ -229,21 +240,79 @@ struct CurrentConditionsView: View {
         .accessibilityIdentifier("weekly-snow-card")
     }
 
-    private func snowPeriod(_ period: SnowPeriod) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(period.headline)
-                .font(JWFont.dayName)
-                .foregroundStyle(theme.text)
-                .fixedSize(horizontal: false, vertical: true)
-            if let breakdown = period.breakdown {
-                Text(breakdown)
-                    .font(.system(size: 14))
-                    .foregroundStyle(theme.muted)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func snowChart(_ days: [SnowDay]) -> some View {
+        let maxInches = days.map(\.inches).max() ?? 1
+        let upper = max(maxInches * 1.25, 1.0)
+        let isCompact = days.count > 6
+        let tickIndices = isCompact ? Array(stride(from: 0, to: days.count, by: 2)) : Array(0..<days.count)
+        let barWidth: CGFloat = days.count > 8 ? 14 : (days.count > 5 ? 22 : 36)
+        return Chart {
+            ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
+                BarMark(
+                    x: .value("Day", index),
+                    y: .value("Inches", day.inches),
+                    width: .fixed(barWidth)
+                )
+                .foregroundStyle(theme.accent)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 6))
+                .annotation(position: .top, alignment: .center, spacing: 4) {
+                    Text(String(format: "%.1f", day.inches))
+                        .font(.system(size: days.count > 7 ? 10 : 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .chartLegend(.hidden)
+        .chartXScale(domain: -0.5...(Double(days.count) - 0.5))
+        .chartYScale(domain: 0...upper)
+        .jwChartYAxisUnit("in", color: theme.muted)
+        .chartXAxis {
+            AxisMarks(values: tickIndices) { value in
+                AxisValueLabel(centered: false, anchor: .top, collisionResolution: .disabled, offsetsMarks: false, horizontalSpacing: 0) {
+                    if let index = value.as(Int.self), days.indices.contains(index) {
+                        Color.clear
+                            .frame(width: 1, height: 30)
+                            .overlay(alignment: .top) {
+                                Text(snowAxisLabel(days[index], compact: isCompact))
+                                    .font(.caption2.weight(.medium))
+                                    .multilineTextAlignment(.center)
+                                    .foregroundStyle(theme.muted)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: true, vertical: true)
+                            }
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [3, 3]))
+                    .foregroundStyle(theme.grid)
+                AxisValueLabel(horizontalSpacing: 0) {
+                    Text(ForecastDisplay.axisValue(value.as(Double.self)))
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: ForecastLayout.yAxisValueWidth, alignment: .trailing)
+                        .padding(.trailing, ForecastLayout.yAxisTrailingPadding)
+                }
+            }
+        }
+        .frame(height: 168)
+        .accessibilityIdentifier("weekly-snow-chart")
+    }
+
+    private func snowAxisLabel(_ day: SnowDay, compact: Bool) -> String {
+        if compact {
+            let dayNumber = day.monthDay.split(separator: " ").last.map(String.init) ?? day.monthDay
+            return "\(day.shortWeekday)\n\(dayNumber)"
+        }
+        return "\(day.shortWeekday)\n\(day.monthDay)"
     }
 
     private var moonCard: some View {
