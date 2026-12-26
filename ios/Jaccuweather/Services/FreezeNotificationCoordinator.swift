@@ -31,6 +31,7 @@ final class FreezeNotificationCoordinator {
     func setEnabled(_ enabled: Bool) async -> FreezeNotificationToggleResult {
         if !enabled {
             FreezeNotificationStore.setOn(false)
+            await cancelPendingScheduled()
             return .off
         }
         switch await authorizationStatus() {
@@ -59,6 +60,7 @@ final class FreezeNotificationCoordinator {
         now: Date = Date()
     ) async {
         guard FreezeNotificationStore.isOn() else { return }
+        await syncDeliveredKeys()
         let night = FreezeWarningCopy.nextOvernight(
             days: days,
             lows: lows,
@@ -66,25 +68,55 @@ final class FreezeNotificationCoordinator {
             utcOffsetSeconds: utcOffsetSeconds
         )
         await prune(activeDay: night?.day, activeLowF: night?.lowF, now: now, utcOffsetSeconds: utcOffsetSeconds)
-        guard let night, FreezeWarningCopy.title(lowF: night.lowF) != nil else { return }
-        let key = FreezeWarningCopy.dedupeKey(placeName: placeName, day: night.day)
-        guard FreezeWarningCopy.shouldPost(key: key, alreadyPosted: FreezeNotificationStore.postedKeys()) else { return }
+        await cancelPendingScheduled()
         guard await authorized() else { return }
-        guard postingKeys.insert(key).inserted else { return }
-        let posted = await post(
-            title: FreezeWarningCopy.title(lowF: night.lowF) ?? "Freeze warning tonight",
-            body: FreezeWarningCopy.body(lowF: night.lowF, placeName: placeName),
-            identifier: FreezeWarningCopy.notificationIdentifier(for: key),
-            userInfo: [
-                FreezeWarningCopy.routeKey: FreezeWarningCopy.routeValue,
-                "url": FreezeWarningCopy.forecastURL.absoluteString,
-                FreezeWarningCopy.dayKey: night.day,
-                FreezeWarningCopy.dedupeKeyName: key
-            ]
+
+        if let night, let title = FreezeWarningCopy.title(lowF: night.lowF) {
+            let key = FreezeWarningCopy.dedupeKey(placeName: placeName, day: night.day)
+            if FreezeWarningCopy.shouldPost(key: key, alreadyPosted: FreezeNotificationStore.postedKeys()),
+               postingKeys.insert(key).inserted {
+                let posted = await post(
+                    title: title,
+                    body: FreezeWarningCopy.body(lowF: night.lowF, placeName: placeName),
+                    identifier: FreezeWarningCopy.notificationIdentifier(for: key),
+                    userInfo: [
+                        FreezeWarningCopy.routeKey: FreezeWarningCopy.routeValue,
+                        "url": FreezeWarningCopy.forecastURL.absoluteString,
+                        FreezeWarningCopy.dayKey: night.day,
+                        FreezeWarningCopy.dedupeKeyName: key
+                    ]
+                )
+                postingKeys.remove(key)
+                if posted {
+                    FreezeNotificationStore.remember(key)
+                }
+            }
+        }
+
+        let scheduled = FreezeWarningCopy.scheduledNights(
+            days: days,
+            lows: lows,
+            placeName: placeName,
+            utcOffsetSeconds: utcOffsetSeconds,
+            now: now
         )
-        postingKeys.remove(key)
-        if posted {
-            FreezeNotificationStore.remember(key)
+        let alreadyPosted = FreezeNotificationStore.postedKeys()
+        for item in scheduled where FreezeWarningCopy.shouldPost(key: item.dedupeKey, alreadyPosted: alreadyPosted) {
+            guard let title = FreezeWarningCopy.title(lowF: item.lowF) else { continue }
+            let interval = item.fireDate.timeIntervalSinceNow
+            guard interval > 60 else { continue }
+            _ = await post(
+                title: title,
+                body: FreezeWarningCopy.body(lowF: item.lowF, placeName: placeName),
+                identifier: item.identifier,
+                userInfo: [
+                    FreezeWarningCopy.routeKey: FreezeWarningCopy.routeValue,
+                    "url": FreezeWarningCopy.forecastURL.absoluteString,
+                    FreezeWarningCopy.dayKey: item.day,
+                    FreezeWarningCopy.dedupeKeyName: item.dedupeKey
+                ],
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, interval), repeats: false)
+            )
         }
     }
 
@@ -147,18 +179,40 @@ final class FreezeNotificationCoordinator {
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
+    private func syncDeliveredKeys() async {
+        let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
+        for notification in delivered {
+            let info = notification.request.content.userInfo
+            guard FreezeWarningCopy.ownsNotice(info),
+                  let key = info[FreezeWarningCopy.dedupeKeyName] as? String,
+                  !key.isEmpty else { continue }
+            FreezeNotificationStore.remember(key)
+        }
+    }
+
+    private func cancelPendingScheduled() async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests()
+        let ids = pending
+            .map(\.identifier)
+            .filter { $0.hasPrefix(FreezeWarningCopy.scheduledIdentifierPrefix) }
+        guard !ids.isEmpty else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
     private func post(
         title: String,
         body: String,
         identifier: String,
-        userInfo: [String: String]
+        userInfo: [String: String],
+        trigger: UNNotificationTrigger? = nil
     ) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.userInfo = userInfo
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
         do {
             try await UNUserNotificationCenter.current().add(request)
             return true

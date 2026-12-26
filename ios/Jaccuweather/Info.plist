@@ -19,5 +19,13 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>cloud.janglim.jaccuweather.refresh</string>
+	</array>
 </dict>
 </plist>

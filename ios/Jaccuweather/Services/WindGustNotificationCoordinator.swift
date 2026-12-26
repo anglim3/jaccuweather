@@ -31,6 +31,7 @@ final class WindGustNotificationCoordinator {
     func setEnabled(_ enabled: Bool) async -> WindGustNotificationToggleResult {
         if !enabled {
             WindGustNotificationStore.setOn(false)
+            await cancelPendingScheduled()
             return .off
         }
         switch await authorizationStatus() {
@@ -58,6 +59,7 @@ final class WindGustNotificationCoordinator {
         now: Date = Date()
     ) async {
         guard WindGustNotificationStore.isOn() else { return }
+        await syncDeliveredKeys()
         let notice = WindGustNotificationCopy.upcoming(
             hours: hours,
             placeName: placeName,
@@ -65,25 +67,52 @@ final class WindGustNotificationCoordinator {
             utcOffsetSeconds: utcOffsetSeconds
         )
         await prune(activeHour: notice?.hourKey, now: now, utcOffsetSeconds: utcOffsetSeconds)
-        guard let notice else { return }
-        guard WindGustNotificationCopy.shouldPost(key: notice.dedupeKey, alreadyPosted: WindGustNotificationStore.postedKeys()) else { return }
+        await cancelPendingScheduled()
         guard await authorized() else { return }
-        guard postingKeys.insert(notice.dedupeKey).inserted else { return }
-        let posted = await post(
-            title: WindGustNotificationCopy.title(usesGust: notice.usesGust),
-            body: WindGustNotificationCopy.body(
-                mph: notice.mph,
-                usesGust: notice.usesGust,
-                placeName: placeName,
-                startClock: notice.startClock,
-                endClock: notice.endClock
-            ),
-            identifier: notice.identifier,
-            userInfo: WindGustNotificationCopy.userInfo(hourKey: notice.hourKey, dedupeKey: notice.dedupeKey)
-        )
-        postingKeys.remove(notice.dedupeKey)
-        if posted {
-            WindGustNotificationStore.remember(notice.dedupeKey)
+
+        if let notice,
+           WindGustNotificationCopy.shouldPost(key: notice.dedupeKey, alreadyPosted: WindGustNotificationStore.postedKeys()),
+           postingKeys.insert(notice.dedupeKey).inserted {
+            let posted = await post(
+                title: WindGustNotificationCopy.title(usesGust: notice.usesGust),
+                body: WindGustNotificationCopy.body(
+                    mph: notice.mph,
+                    usesGust: notice.usesGust,
+                    placeName: placeName,
+                    startClock: notice.startClock,
+                    endClock: notice.endClock
+                ),
+                identifier: notice.identifier,
+                userInfo: WindGustNotificationCopy.userInfo(hourKey: notice.hourKey, dedupeKey: notice.dedupeKey)
+            )
+            postingKeys.remove(notice.dedupeKey)
+            if posted {
+                WindGustNotificationStore.remember(notice.dedupeKey)
+            }
+        }
+
+        if let scheduled = WindGustNotificationCopy.scheduledNotice(
+            hours: hours,
+            placeName: placeName,
+            utcOffsetSeconds: utcOffsetSeconds,
+            now: now
+        ), WindGustNotificationCopy.shouldPost(key: scheduled.dedupeKey, alreadyPosted: WindGustNotificationStore.postedKeys()) {
+            let interval = scheduled.fireDate.timeIntervalSinceNow
+            if interval > 60 {
+                _ = await post(
+                    title: WindGustNotificationCopy.title(usesGust: scheduled.usesGust),
+                    body: WindGustNotificationCopy.body(
+                        mph: scheduled.mph,
+                        usesGust: scheduled.usesGust,
+                        placeName: placeName,
+                        startClock: scheduled.startClock,
+                        endClock: scheduled.endClock
+                    ),
+                    identifier: scheduled.identifier,
+                    userInfo: WindGustNotificationCopy.userInfo(hourKey: scheduled.hourKey, dedupeKey: scheduled.dedupeKey),
+                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, interval), repeats: false)
+                )
+            }
         }
     }
 
@@ -145,18 +174,40 @@ final class WindGustNotificationCoordinator {
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
+    private func syncDeliveredKeys() async {
+        let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
+        for notification in delivered {
+            let info = notification.request.content.userInfo
+            guard WindGustNotificationCopy.ownsNotice(info),
+                  let key = info[WindGustNotificationCopy.dedupeKeyName] as? String,
+                  !key.isEmpty else { continue }
+            WindGustNotificationStore.remember(key)
+        }
+    }
+
+    private func cancelPendingScheduled() async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests()
+        let ids = pending
+            .map(\.identifier)
+            .filter { $0.hasPrefix(WindGustNotificationCopy.scheduledIdentifierPrefix) }
+        guard !ids.isEmpty else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
     private func post(
         title: String,
         body: String,
         identifier: String,
-        userInfo: [String: String]
+        userInfo: [String: String],
+        trigger: UNNotificationTrigger? = nil
     ) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.userInfo = userInfo
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
         do {
             try await UNUserNotificationCenter.current().add(request)
             return true

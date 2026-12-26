@@ -350,6 +350,7 @@ final class WeatherViewModel {
         case .denied:
             alertNotificationNote = "Notifications are off for this app in iOS Settings."
         }
+        BackgroundNotificationRefresh.syncSchedule()
     }
 
     func setPrecipNotificationsEnabled(_ enabled: Bool) async {
@@ -370,6 +371,7 @@ final class WeatherViewModel {
         case .denied:
             alertNotificationNote = "Notifications are off for this app in iOS Settings."
         }
+        BackgroundNotificationRefresh.syncSchedule()
     }
 
     func openForecastTab() {
@@ -480,6 +482,7 @@ final class WeatherViewModel {
         case .denied:
             freezeNotificationNote = "Notifications are off for this app in iOS Settings."
         }
+        BackgroundNotificationRefresh.syncSchedule()
     }
 
     func postSampleFreezeNotification() async {
@@ -529,6 +532,7 @@ final class WeatherViewModel {
         case .denied:
             windGustNotificationNote = "Notifications are off for this app in iOS Settings."
         }
+        BackgroundNotificationRefresh.syncSchedule()
     }
 
     func postSampleWindGustNotification() async {
@@ -747,6 +751,7 @@ final class WeatherViewModel {
             await notifyFreezeIfNeeded()
             guard serial == refreshSerial else { return }
             await notifyWindGustIfNeeded()
+            BackgroundNotificationRefresh.syncSchedule()
             let scored = await Self.healthOffMain(weather: bundle, pollen: shownPollen)
             guard serial == refreshSerial else { return }
             health = scored
@@ -1089,7 +1094,7 @@ final class WeatherViewModel {
     }
 
     private func syncPrecipNotification() async {
-        let samples = hourlyRows.prefix(PrecipNotificationCopy.lookaheadHours).map { row in
+        let samples = hourlyRows.prefix(48).map { row in
             PrecipHourSample(
                 time: row.time,
                 clock: row.clock,
@@ -1098,9 +1103,19 @@ final class WeatherViewModel {
                 snow: row.snow
             )
         }
-        let notice = PrecipNotificationCopy.upcoming(hours: samples, placeKey: precipPlaceKey)
+        let notice = PrecipNotificationCopy.upcoming(
+            hours: Array(samples.prefix(PrecipNotificationCopy.lookaheadHours)),
+            placeKey: precipPlaceKey
+        )
+        let scheduled = PrecipNotificationCopy.scheduledNotices(
+            hours: samples,
+            placeKey: precipPlaceKey,
+            utcOffsetSeconds: weather?.utcOffset ?? 0,
+            now: Date()
+        )
         await AlertNotificationCoordinator.shared.handleFreshPrecip(
             notice,
+            scheduled: scheduled,
             placeName: locationName,
             placeKey: precipPlaceKey,
             currentTime: hourlyRows.first?.time ?? ""
