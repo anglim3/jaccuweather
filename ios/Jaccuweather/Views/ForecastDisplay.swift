@@ -4,6 +4,18 @@ import Foundation
 /// device prefers a 24-hour clock. Chart dates are location wall clocks
 /// parsed as UTC, so axis labels use that same calendar.
 enum ForecastDisplay {
+    enum PrecipKind: Equatable {
+        case rain
+        case snow
+    }
+
+    struct PrecipCue: Equatable {
+        let kind: PrecipKind
+        let chanceText: String?
+        let amountText: String?
+        let spoken: String
+    }
+
     static let hPaToInHg = 0.02953
 
     static let utcCalendar: Calendar = {
@@ -28,6 +40,13 @@ enum ForecastDisplay {
         if abs(value) < 0.005 { return "0 in" }
         if places == 1 { return String(format: "%.1f in", value) }
         return String(format: "%.2f in", value)
+    }
+
+    static func compactInches(_ value: Double?, places: Int = 2) -> String {
+        guard let value, value.isFinite else { return "—" }
+        if abs(value) < 0.005 { return "0\"" }
+        if places == 1 { return String(format: "%.1f\"", value) }
+        return String(format: "%.2f\"", value)
     }
 
     static func percent(_ value: Double?) -> String {
@@ -98,19 +117,30 @@ enum ForecastDisplay {
         return "\(day) \(compact)"
     }
 
-    /// Chance, amount, or snow worth a glance on a collapsed day row.
+    /// Chance and amount worth a glance on a collapsed day row, with rain/snow kind.
     /// Dry hours stay off the row; the expanded detail still lists them.
-    static func precipCue(chance: Int?, amount: Double?, snow: Double) -> String? {
-        if snow > 0 {
-            return "\(inches(snow, places: snow >= 0.1 ? 1 : 2)) snow"
+    static func precipCue(chance: Int?, amount: Double?, snow: Double) -> PrecipCue? {
+        let validChance = (chance ?? 0) > 0 ? chance : nil
+        let chanceText = validChance.map { "\($0)%" }
+        if snow.isFinite, snow > 0 {
+            let places = snow >= 0.1 ? 1 : 2
+            let amountText = compactInches(snow, places: places)
+            let spokenAmount = "\(inches(snow, places: places).replacingOccurrences(of: " in", with: " inches")) snow"
+            let spoken = chanceText.map { "\($0), \(spokenAmount)" } ?? spokenAmount
+            return PrecipCue(kind: .snow, chanceText: chanceText, amountText: amountText, spoken: spoken)
         }
-        if let chance, chance >= 10 {
-            return "\(chance)%"
+        let rainAmount = amount.flatMap { $0.isFinite ? $0 : nil } ?? 0
+        guard (validChance ?? 0) >= 10 || rainAmount >= 0.01 else { return nil }
+        let amountText = rainAmount >= 0.01 ? compactInches(rainAmount, places: 2) : nil
+        let spoken: String
+        if let chanceText, amountText != nil {
+            spoken = "\(chanceText), \(inches(rainAmount, places: 2).replacingOccurrences(of: " in", with: " inches")) rain"
+        } else if amountText != nil {
+            spoken = "\(inches(rainAmount, places: 2).replacingOccurrences(of: " in", with: " inches")) rain"
+        } else {
+            spoken = "\(chanceText!) chance of rain"
         }
-        if let amount, amount >= 0.01 {
-            return inches(amount)
-        }
-        return nil
+        return PrecipCue(kind: .rain, chanceText: chanceText, amountText: amountText, spoken: spoken)
     }
 
     static func rainDetail(chance: Int?, amount: Double?) -> String {

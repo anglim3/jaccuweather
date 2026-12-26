@@ -845,7 +845,7 @@ enum ForecastLayout {
 
     // Daily rows: fixed columns so every row lines up
     static let dayColumnWidth: CGFloat = 50
-    static let precipColumnWidth: CGFloat = 44
+    static let precipColumnWidth: CGFloat = 56
     static let tempColumnWidth: CGFloat = 40
     static let chevronWidth: CGFloat = 14
     static let dayColumnSpacing: CGFloat = 6
