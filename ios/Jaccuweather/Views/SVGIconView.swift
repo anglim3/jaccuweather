@@ -108,7 +108,71 @@ private struct SVGWebIcon: UIViewRepresentable {
     }
 }
 
-/// Ignores the phone safe area. A 28–72pt web view otherwise insets its
+struct SVGIconLoadState: Equatable {
+    private(set) var finishedKey = ""
+    private(set) var inFlightKey = ""
+    private(set) var generation = 0
+    private(set) var needsReload = false
+
+    mutating func startLoad(key: String, generation: Int) {
+        inFlightKey = key
+        finishedKey = ""
+        self.generation = generation
+        needsReload = false
+    }
+
+    mutating func didFinish(generation: Int) {
+        guard !inFlightKey.isEmpty else { return }
+        guard self.generation == generation else {
+            inFlightKey = ""
+            finishedKey = ""
+            needsReload = true
+            return
+        }
+        finishedKey = inFlightKey
+        inFlightKey = ""
+        needsReload = false
+    }
+
+    mutating func didFail() {
+        inFlightKey = ""
+        finishedKey = ""
+        needsReload = true
+    }
+
+    mutating func didTerminate() {
+        inFlightKey = ""
+        finishedKey = ""
+        needsReload = true
+    }
+
+    @discardableResult
+    mutating func prepareForPool() -> Bool {
+        if !inFlightKey.isEmpty {
+            inFlightKey = ""
+            finishedKey = ""
+            needsReload = true
+            return true
+        }
+        if needsReload {
+            finishedKey = ""
+        }
+        return false
+    }
+
+    func canReuse(key: String, currentGeneration: Int) -> Bool {
+        !needsReload && inFlightKey.isEmpty && finishedKey == key && generation == currentGeneration
+    }
+
+    func shouldLoad(key: String, currentGeneration: Int) -> Bool {
+        if needsReload || generation != currentGeneration { return true }
+        if inFlightKey == key { return false }
+        if inFlightKey.isEmpty && finishedKey == key { return false }
+        return true
+    }
+}
+
+/// Ignores the phone safe area. A 28-72pt web view otherwise insets its
 /// scroll view and the glyph draws shifted and clipped.
 private final class IconWebView: WKWebView {
     override var safeAreaInsets: UIEdgeInsets { .zero }
@@ -116,13 +180,10 @@ private final class IconWebView: WKWebView {
 
 @MainActor
 private enum SVGWebConfig {
-    static let shared: WKWebViewConfiguration = {
-        let config = WKWebViewConfiguration()
-        config.suppressesIncrementalRendering = true
-        return config
-    }()
+    static let shared: WKWebViewConfiguration = WKWebViewConfiguration()
 }
 
+@MainActor
 private func makeConfiguredIconWebView() -> IconWebView {
     let web = IconWebView(frame: .zero, configuration: SVGWebConfig.shared)
     web.isOpaque = false
@@ -146,7 +207,9 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
     private var folder = ""
     private var fileName = ""
     private var contentViewBox: String?
-    private(set) var loadedKey = ""
+    private var loadState = SVGIconLoadState()
+    private var currentNavigation: WKNavigation?
+    private var activeObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         let web = makeConfiguredIconWebView()
@@ -158,6 +221,21 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
         clipsToBounds = true
         web.navigationDelegate = self
         addSubview(web)
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.reloadIfNeededOnActive()
+            }
+        }
+    }
+
+    deinit {
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -165,6 +243,10 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
     }
 
     override var safeAreaInsets: UIEdgeInsets { .zero }
+
+    func isReadyForReuse(key: String, generation: Int) -> Bool {
+        loadState.canReuse(key: key, currentGeneration: generation)
+    }
 
     func configure(folder: String, fileName: String, contentViewBox: String? = nil) {
         self.folder = folder
@@ -177,6 +259,23 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
         folder = ""
         fileName = ""
         contentViewBox = nil
+        if loadState.prepareForPool() {
+            currentNavigation = nil
+            webView.stopLoading()
+        }
+    }
+
+    func invalidate() {
+        loadState.didTerminate()
+        currentNavigation = nil
+        webView.stopLoading()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            loadIfReady()
+        }
     }
 
     override func layoutSubviews() {
@@ -186,12 +285,44 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let currentNavigation, navigation === currentNavigation else { return }
+        self.currentNavigation = nil
         webView.scrollView.contentInset = .zero
         webView.scrollView.contentOffset = .zero
+        loadState.didFinish(generation: SVGWebViewPool.generation)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard let currentNavigation, navigation === currentNavigation else { return }
+        self.currentNavigation = nil
+        loadState.didFail()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard let currentNavigation, navigation === currentNavigation else { return }
+        self.currentNavigation = nil
+        loadState.didFail()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        currentNavigation = nil
+        loadState.didTerminate()
+        SVGWebViewPool.invalidateAll()
+        if window != nil && UIApplication.shared.applicationState != .background {
+            loadIfReady()
+        }
+    }
+
+    private func reloadIfNeededOnActive() {
+        guard window != nil else { return }
+        if loadState.generation != SVGWebViewPool.generation || loadState.needsReload {
+            loadIfReady()
+        }
     }
 
     private func loadIfReady() {
         guard bounds.width > 1, bounds.height > 1 else { return }
+        guard !folder.isEmpty, !fileName.isEmpty else { return }
         let points = Int(bounds.width.rounded())
         let key = SVGIconDocument.cacheKey(
             folder: folder,
@@ -199,12 +330,12 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
             points: points,
             contentViewBox: contentViewBox
         )
-        guard !folder.isEmpty, !fileName.isEmpty else { return }
-        guard key != loadedKey else { return }
+        let generation = SVGWebViewPool.generation
+        guard loadState.shouldLoad(key: key, currentGeneration: generation) else { return }
         guard let html = SVGIconDocument.html(folder: folder, fileName: fileName, points: points, contentViewBox: contentViewBox) else { return }
-        loadedKey = key
+        loadState.startLoad(key: key, generation: generation)
         webView.scrollView.contentInset = .zero
-        webView.loadHTMLString(html, baseURL: SVGIconDocument.baseURL(folder: folder, fileName: fileName))
+        currentNavigation = webView.loadHTMLString(html, baseURL: SVGIconDocument.baseURL(folder: folder, fileName: fileName))
     }
 }
 
@@ -295,6 +426,7 @@ private final class StaticSVGRasterizer: NSObject, WKNavigationDelegate {
         return web
     }()
     private var navContinuation: CheckedContinuation<Void, Never>?
+    private var lastNavigationFailed = false
 
     private static let cacheDir: URL? = {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
@@ -353,11 +485,13 @@ private final class StaticSVGRasterizer: NSObject, WKNavigationDelegate {
             points: job.points,
             contentViewBox: job.contentViewBox
         ) else { return nil }
+        lastNavigationFailed = false
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             navContinuation = cont
             webView.scrollView.contentInset = .zero
             webView.loadHTMLString(html, baseURL: SVGIconDocument.baseURL(folder: job.folder, fileName: job.fileName))
         }
+        guard !lastNavigationFailed else { return nil }
         try? await Task.sleep(for: .milliseconds(20))
         let config = WKSnapshotConfiguration()
         config.rect = CGRect(x: 0, y: 0, width: size, height: size)
@@ -373,6 +507,19 @@ private final class StaticSVGRasterizer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        lastNavigationFailed = true
+        navContinuation?.resume()
+        navContinuation = nil
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        lastNavigationFailed = true
+        navContinuation?.resume()
+        navContinuation = nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        lastNavigationFailed = true
         navContinuation?.resume()
         navContinuation = nil
     }
@@ -415,6 +562,9 @@ private final class StaticSVGRasterizer: NSObject, WKNavigationDelegate {
 private enum SVGWebViewPool {
     private static var spare: [SVGIconHostView] = []
     private static let limit = 24
+    private(set) static var generation = 0
+    private static var observersInstalled = false
+    private static var observerTokens: [NSObjectProtocol] = []
     private static let droppedStaleBitmaps: Bool = {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("jaccuweather-svg", isDirectory: true)
@@ -422,9 +572,36 @@ private enum SVGWebViewPool {
         return true
     }()
 
+    private static func installObserversIfNeeded() {
+        guard !observersInstalled else { return }
+        observersInstalled = true
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.didReceiveMemoryWarningNotification
+        ]
+        for name in names {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in
+                    invalidateAll()
+                }
+            }
+            observerTokens.append(token)
+        }
+    }
+
+    static func invalidateAll() {
+        generation += 1
+        for view in spare {
+            view.invalidate()
+        }
+        spare.removeAll()
+    }
+
     static func take(preferredKey: String) -> SVGIconHostView {
+        installObserversIfNeeded()
         _ = droppedStaleBitmaps
-        if let idx = spare.lastIndex(where: { $0.loadedKey == preferredKey }) {
+        if let idx = spare.lastIndex(where: { $0.isReadyForReuse(key: preferredKey, generation: generation) }) {
             return spare.remove(at: idx)
         }
         if let view = spare.popLast() { return view }
@@ -432,6 +609,7 @@ private enum SVGWebViewPool {
     }
 
     static func recycle(_ view: SVGIconHostView) {
+        installObserversIfNeeded()
         view.prepareForPool()
         guard spare.count < limit else { return }
         spare.append(view)
