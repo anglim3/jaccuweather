@@ -155,7 +155,12 @@ enum AlertNotificationToggleResult {
 /// Schedules and runs lightweight iOS Background App Refresh checks for enabled local notifications.
 enum BackgroundNotificationRefresh {
     static let taskIdentifier = "cloud.janglim.jaccuweather.refresh"
-    static let refreshInterval: TimeInterval = 15 * 60
+    static let alertRefreshInterval: TimeInterval = 30 * 60
+    static let forecastOnlyRefreshInterval: TimeInterval = 3 * 60 * 60
+
+    static var refreshInterval: TimeInterval {
+        AlertNotificationStore.preference == .on ? alertRefreshInterval : forecastOnlyRefreshInterval
+    }
 
     static var anyNotificationEnabled: Bool {
         AlertNotificationStore.preference == .on

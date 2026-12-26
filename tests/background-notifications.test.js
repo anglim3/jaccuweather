@@ -26,6 +26,8 @@ test("JaccuweatherApp registers background app refresh and schedules on backgrou
 test("coordinators never prompt in background, sync delivered keys, and cancel pending requests when off", () => {
   const alerts = read("ios/Jaccuweather/Services/AlertNotificationCoordinator.swift");
   assert.match(alerts, /static let taskIdentifier = "cloud\.janglim\.jaccuweather\.refresh"/);
+  assert.match(alerts, /static let alertRefreshInterval: TimeInterval = 30 \* 60/);
+  assert.match(alerts, /static let forecastOnlyRefreshInterval: TimeInterval = 3 \* 60 \* 60/);
   assert.match(alerts, /anyNotificationEnabled/);
   assert.match(alerts, /allowPermissionPrompt: false/);
   assert.match(alerts, /syncDeliveredPrecipKeys/);
