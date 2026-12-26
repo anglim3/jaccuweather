@@ -81,12 +81,21 @@ struct WidgetGlassLabel: View {
             .padding(.vertical, 4)
             .background {
                 if fullColor {
+                    #if os(iOS)
+                    Capsule()
+                        .fill(WidgetHorizon.glass)
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(WidgetHorizon.glassBorder, lineWidth: 1)
+                        }
+                    #else
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(WidgetHorizon.glass)
                         .overlay {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(WidgetHorizon.glassBorder, lineWidth: 1)
                         }
+                    #endif
                 }
             }
     }

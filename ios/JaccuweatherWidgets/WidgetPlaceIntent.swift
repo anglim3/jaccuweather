@@ -6,11 +6,20 @@ import Foundation
 struct WidgetPlace: AppEntity, Identifiable {
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Place")
     static var defaultQuery = WidgetPlaceQuery()
+    static let currentLocationID = "current-location"
 
     var id: String
     var name: String
     var latitude: Double
     var longitude: Double
+
+    static var currentLocation: WidgetPlace {
+        WidgetPlace(id: currentLocationID, name: "Current Location", latitude: 0, longitude: 0)
+    }
+
+    var isCurrentLocation: Bool {
+        id == Self.currentLocationID
+    }
 
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: "\(name)")
@@ -25,6 +34,7 @@ struct WidgetPlace: AppEntity, Identifiable {
     }
 
     static func decode(_ id: String) -> WidgetPlace? {
+        if id == currentLocationID { return .currentLocation }
         guard let bar = id.firstIndex(of: "|") else { return nil }
         let coords = id[..<bar].split(separator: ",")
         guard coords.count == 2,
@@ -74,8 +84,11 @@ struct WidgetPlaceQuery: EntityStringQuery {
     }
 
     func suggestedEntities() async throws -> [WidgetPlace] {
-        guard let stored = WidgetSnapshotStore.load() else { return [] }
-        return [WidgetPlace.make(name: stored.locationName, latitude: stored.latitude, longitude: stored.longitude)]
+        var list: [WidgetPlace] = [.currentLocation]
+        if let stored = WidgetSnapshotStore.loadDeviceLocation() ?? WidgetSnapshotStore.load() {
+            list.append(WidgetPlace.make(name: stored.locationName, latitude: stored.latitude, longitude: stored.longitude))
+        }
+        return list
     }
 
     private static func geocode(_ query: String) async -> [WidgetPlace] {
@@ -129,16 +142,16 @@ private struct DebugPlaceFile: Decodable {
 
 struct PlaceWidgetIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Current conditions"
-    static var description = IntentDescription("Weather for a chosen place. A fresh reading from the app is used when it is that place.")
+    static var description = IntentDescription("Weather for your current location, or a place you choose.")
 
-    @Parameter(title: "Place", description: "Search for a city, or enter latitude and longitude.")
+    @Parameter(title: "Place", description: "Leave empty for your current location, or search for a city.")
     var place: WidgetPlace?
 
     static var parameterSummary: some ParameterSummary {
         When(\.$place, .hasAnyValue) {
             Summary("Show \(\.$place)")
         } otherwise: {
-            Summary("Choose a place")
+            Summary("Show Current Location")
         }
     }
 }

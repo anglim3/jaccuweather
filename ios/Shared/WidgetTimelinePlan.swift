@@ -39,6 +39,66 @@ enum WidgetTimelinePlan: Equatable {
         String(format: "%.4f,%.4f", latitude, longitude)
     }
 
+    /// Distance in meters between two WGS-84 coordinates (spherical haversine).
+    static func distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
+        let toRad = Double.pi / 180
+        let dLat = (lat2 - lat1) * toRad
+        let dLon = (lon2 - lon1) * toRad
+        let a = sin(dLat / 2) * sin(dLat / 2)
+            + cos(lat1 * toRad) * cos(lat2 * toRad) * sin(dLon / 2) * sin(dLon / 2)
+        return 6_371_000 * 2 * atan2(sqrt(a), sqrt(max(0, 1 - a)))
+    }
+
+    /// Reuses the cached place name when the phone is still within 500 m of the last fix.
+    static func shouldReusePlaceName(
+        latitude: Double,
+        longitude: Double,
+        cachedLatitude: Double,
+        cachedLongitude: Double,
+        cachedName: String
+    ) -> Bool {
+        let trimmed = cachedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix(","),
+              trimmed.caseInsensitiveCompare("Current location") != .orderedSame else {
+            return false
+        }
+        return distanceMeters(lat1: latitude, lon1: longitude, lat2: cachedLatitude, lon2: cachedLongitude) <= 500
+    }
+
+    /// Builds the base snapshot for a live phone GPS fix, preserving a matching cached
+    /// snapshot as the offline fallback.
+    static func deviceLocationBase(
+        latitude: Double,
+        longitude: Double,
+        resolvedName: String?,
+        cached: WidgetConditionsSnapshot?
+    ) -> (base: WidgetConditionsSnapshot, fallback: WidgetConditionsSnapshot?) {
+        let locationId = placeKey(latitude: latitude, longitude: longitude)
+        let cleaned = resolvedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name: String
+        if let cleaned, !cleaned.isEmpty, !cleaned.hasPrefix(",") {
+            name = cleaned
+        } else if let cached, shouldReusePlaceName(
+            latitude: latitude,
+            longitude: longitude,
+            cachedLatitude: cached.latitude,
+            cachedLongitude: cached.longitude,
+            cachedName: cached.locationName
+        ) {
+            name = cached.locationName
+        } else {
+            name = "Current location"
+        }
+        let base = WidgetConditionsSnapshot.shell(
+            locationId: locationId,
+            locationName: name,
+            latitude: latitude,
+            longitude: longitude
+        )
+        return (base, cached)
+    }
+
     /// First choice before any network call.
     /// `snapshotMatchesPlace` is ignored when the widget has no chosen place: it follows the app.
     static func decide(
