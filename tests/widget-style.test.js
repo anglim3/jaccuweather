@@ -105,7 +105,8 @@ test('hourly tiles are equal size and 12-hour', () => {
 test('widget omits Apple Weather tag and matches widget corner radii', () => {
   assert.doesNotMatch(widgetSource, /Apple Weather/);
   assert.doesNotMatch(widgetSource, /weatherkit\.apple\.com\/legal-attribution\.html/);
-  assert.match(widgetSource, /cornerRadius: family == \.systemLarge \? 14 : 15/);
+  assert.match(widgetSource, /cornerRadius: family == \.systemLarge \? 14 : 16/);
+  assert.doesNotMatch(widgetSource, /min\(\(proxy\.size\.height - gap \* CGFloat\(rows - 1\)\) \/ CGFloat\(rows\), 84\)/);
   assert.doesNotMatch(widgetSource, /RoundedRectangle\(cornerRadius: 10/);
 });
 

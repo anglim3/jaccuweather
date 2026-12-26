@@ -451,7 +451,7 @@ struct MeteoconImage: View {
 }
 
 /// Faint white fill with a thin light border: the app's metric tile.
-/// Uniform continuous corners concentric with the iOS 27 widget shell (outer ~27pt minus padding).
+/// Uniform continuous corners concentric with the iOS 26/27 widget shell (outer ~28pt minus padding: 16pt on Medium, 14pt on Large).
 private struct WidgetTileBackground: ViewModifier {
     var fullColor: Bool
     var cornerRadius: CGFloat
@@ -599,21 +599,21 @@ struct ConditionsWidgetView: View {
     }
 
     private func medium(_ snapshot: WidgetConditionsSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(snapshot.locationName)
-                .font(WidgetHorizon.placeFont(size: 17))
+                .font(WidgetHorizon.placeFont(size: 16))
                 .foregroundStyle(titleColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             HStack(alignment: .center, spacing: 8) {
                 Text(degrees(snapshot.temperatureF))
-                    .font(WidgetHorizon.tempFont(size: 38))
-                    .tracking(-1.4)
+                    .font(WidgetHorizon.tempFont(size: 34))
+                    .tracking(-1.2)
                     .foregroundStyle(titleColor)
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
                     .widgetAccentable()
-                MeteoconImage(code: snapshot.weatherCode, isDay: snapshot.isDay, size: 36)
+                MeteoconImage(code: snapshot.weatherCode, isDay: snapshot.isDay, size: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     if !snapshot.conditionText.isEmpty {
                         Text(snapshot.conditionText)
@@ -694,14 +694,14 @@ struct ConditionsWidgetView: View {
         } else {
             GeometryReader { proxy in
                 let gap: CGFloat = 5
-                let width = (proxy.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
-                let height = min((proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows), 84)
+                let width = max(0, (proxy.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
+                let height = max(0, (proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
                 VStack(spacing: gap) {
                     ForEach(0..<rows, id: \.self) { row in
                         HStack(spacing: gap) {
                             ForEach(0..<columns, id: \.self) { column in
                                 let index = row * columns + column
-                                hourTile(index < slots.count ? slots[index] : nil, showChance: showChance)
+                                hourTile(index < slots.count ? slots[index] : nil, showChance: showChance, tileHeight: height)
                                     .frame(width: width, height: height)
                             }
                         }
@@ -712,15 +712,21 @@ struct ConditionsWidgetView: View {
     }
 
     @ViewBuilder
-    private func hourTile(_ slot: WidgetHourSlot?, showChance: Bool) -> some View {
+    private func hourTile(_ slot: WidgetHourSlot?, showChance: Bool, tileHeight: CGFloat) -> some View {
         if let slot {
-            VStack(spacing: 2) {
+            let vPad: CGFloat = tileHeight < 66 ? 3 : 4
+            let stackSpacing: CGFloat = tileHeight < 66 ? 1 : 2
+            let gapCount: CGFloat = showChance ? 3 : 2
+            let textHeight: CGFloat = showChance ? 40 : 29
+            let maxIcon: CGFloat = showChance ? 32 : 30
+            let iconSize = max(18, min(maxIcon, tileHeight - vPad * 2 - textHeight - stackSpacing * gapCount))
+            VStack(spacing: stackSpacing) {
                 Text(slot.label)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(mutedColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                MeteoconImage(code: slot.weatherCode, isDay: slot.isDay, size: showChance ? 32 : 30)
+                MeteoconImage(code: slot.weatherCode, isDay: slot.isDay, size: iconSize)
                 Text(degrees(slot.temperatureF))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(titleColor)
@@ -733,9 +739,9 @@ struct ConditionsWidgetView: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, vPad)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(WidgetTileBackground(fullColor: fullColor, cornerRadius: family == .systemLarge ? 14 : 15))
+            .modifier(WidgetTileBackground(fullColor: fullColor, cornerRadius: family == .systemLarge ? 14 : 16))
         } else {
             Color.clear
         }
