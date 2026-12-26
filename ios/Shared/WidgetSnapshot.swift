@@ -118,6 +118,7 @@ enum WidgetSnapshotStore {
     static let kind = "cloud.janglim.jaccuweather.conditions"
     static let openControlKind = "cloud.janglim.jaccuweather.open-now"
     private static let fileName = "widget-snapshot.json"
+    private static let deviceLocationFileName = "widget-device-snapshot.json"
     #if DEBUG
     /// Empty file in the App Group container. Debug builds then behave as if
     /// `containerURL` returned nil, which is what a free Personal Team does.
@@ -128,12 +129,20 @@ enum WidgetSnapshotStore {
     /// create the container, so save and load no-op and the widget uses its
     /// configured place instead.
     static func fileURL() -> URL? {
+        fileURL(named: fileName)
+    }
+
+    static func deviceLocationFileURL() -> URL? {
+        fileURL(named: deviceLocationFileName)
+    }
+
+    private static func fileURL(named name: String) -> URL? {
         #if DEBUG
         if debugContainerSuppressed() { return nil }
         #endif
         return FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
-            .appendingPathComponent(fileName, isDirectory: false)
+            .appendingPathComponent(name, isDirectory: false)
     }
 
     #if DEBUG
@@ -150,14 +159,30 @@ enum WidgetSnapshotStore {
     #endif
 
     static func load() -> WidgetConditionsSnapshot? {
-        guard let url = fileURL(), let data = try? Data(contentsOf: url) else { return nil }
+        load(from: fileURL())
+    }
+
+    static func loadDeviceLocation() -> WidgetConditionsSnapshot? {
+        load(from: deviceLocationFileURL())
+    }
+
+    private static func load(from url: URL?) -> WidgetConditionsSnapshot? {
+        guard let url, let data = try? Data(contentsOf: url) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(WidgetConditionsSnapshot.self, from: data)
     }
 
     static func save(_ snapshot: WidgetConditionsSnapshot, reloadWidgets: Bool = true) {
-        guard let url = fileURL() else { return }
+        write(snapshot, to: fileURL(), reloadWidgets: reloadWidgets)
+    }
+
+    static func saveDeviceLocation(_ snapshot: WidgetConditionsSnapshot, reloadWidgets: Bool = false) {
+        write(snapshot, to: deviceLocationFileURL(), reloadWidgets: reloadWidgets)
+    }
+
+    private static func write(_ snapshot: WidgetConditionsSnapshot, to url: URL?, reloadWidgets: Bool) {
+        guard let url else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
