@@ -183,6 +183,7 @@ private enum SVGWebConfig {
     static let shared: WKWebViewConfiguration = WKWebViewConfiguration()
 }
 
+@MainActor
 private func makeConfiguredIconWebView() -> IconWebView {
     let web = IconWebView(frame: .zero, configuration: SVGWebConfig.shared)
     web.isOpaque = false
@@ -307,7 +308,7 @@ private final class SVGIconHostView: UIView, WKNavigationDelegate {
         currentNavigation = nil
         loadState.didTerminate()
         SVGWebViewPool.invalidateAll()
-        if window != nil {
+        if window != nil && UIApplication.shared.applicationState != .background {
             loadIfReady()
         }
     }

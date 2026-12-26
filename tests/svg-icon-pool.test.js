@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('assert/strict');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
@@ -92,12 +93,17 @@ check(!s.canReuse(key: "f", currentGeneration: 2), "new key must not be reusable
 
 print("ok")
 `;
-  const tmpSwift = '/tmp/svg-icon-load-state-check.swift';
-  const tmpBin = '/tmp/svg-icon-load-state-check';
-  fs.writeFileSync(tmpSwift, harness);
-  const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf8' }).trim();
-  execFileSync('xcrun', ['swiftc', '-sdk', sdk, '-o', tmpBin, tmpSwift], { stdio: 'pipe' });
-  return execFileSync(tmpBin, { encoding: 'utf8' }).trim();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'svg-icon-pool-'));
+  try {
+    const tmpSwift = path.join(tmpDir, 'check.swift');
+    const tmpBin = path.join(tmpDir, 'check');
+    fs.writeFileSync(tmpSwift, harness);
+    const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf8' }).trim();
+    execFileSync('xcrun', ['swiftc', '-sdk', sdk, '-o', tmpBin, tmpSwift], { stdio: 'pipe' });
+    return execFileSync(tmpBin, { encoding: 'utf8' }).trim();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 test('SVGIconLoadState handles mid-load recycle, failures, termination, and generation bumps', () => {
