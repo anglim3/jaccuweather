@@ -363,6 +363,77 @@ function deriveEnsemblePrecipitationProbability(hourlyData, threshold = 0.01, ex
     return probability;
 }
 
+function snowDepthUnitToInchesFactor(unit, hourlyUnits) {
+    const rawUnit = typeof unit === 'string' ? unit.trim().toLowerCase() : '';
+    let resolved = rawUnit;
+    if (!resolved || resolved === 'undefined') {
+        const precipUnitKey = hourlyUnits
+            ? Object.keys(hourlyUnits).find((key) => {
+                if (key !== 'precipitation' && !key.startsWith('precipitation_')) return false;
+                if (key.startsWith('precipitation_probability')) return false;
+                const val = typeof hourlyUnits[key] === 'string' ? hourlyUnits[key].trim().toLowerCase() : '';
+                return Boolean(val && val !== 'undefined');
+            })
+            : null;
+        const precipUnit = precipUnitKey ? hourlyUnits[precipUnitKey].trim().toLowerCase() : '';
+        resolved = precipUnit === 'inch' || precipUnit === 'in' ? 'ft' : 'm';
+    }
+    if (resolved === 'ft') return 12;
+    if (resolved === 'm') return 39.37007874;
+    if (resolved === 'cm') return 1 / 2.54;
+    if (resolved === 'mm') return 1 / 25.4;
+    if (resolved === 'inch' || resolved === 'in') return 1;
+    return null;
+}
+
+function derivePositiveSnowDepthChange(hourlyData, hourlyUnits, expectedLength = null) {
+    if (!hourlyData) return null;
+
+    const validMembers = [];
+    for (const key of Object.keys(hourlyData)) {
+        if (key !== 'snow_depth' && !(key.startsWith('snow_depth_') && !key.startsWith('snow_depth_water_equivalent'))) {
+            continue;
+        }
+        const series = hourlyData[key];
+        if (!Array.isArray(series) || !series.some((value) => Number.isFinite(value))) {
+            continue;
+        }
+        const factor = snowDepthUnitToInchesFactor(hourlyUnits?.[key], hourlyUnits);
+        if (factor === null) continue;
+        validMembers.push({ series, factor });
+    }
+
+    if (!validMembers.length) return null;
+
+    const length = expectedLength !== null && expectedLength !== undefined
+        ? expectedLength
+        : Math.max(...validMembers.map((member) => member.series.length));
+    const hourlyRaw = new Array(length).fill(null);
+
+    for (let t = 0; t < length; t++) {
+        let sum = 0;
+        let count = 0;
+        for (const member of validMembers) {
+            const current = member.series[t];
+            if (!Number.isFinite(current)) continue;
+            if (t === 0) {
+                sum += 0;
+                count += 1;
+            } else {
+                const previous = member.series[t - 1];
+                if (!Number.isFinite(previous)) continue;
+                sum += Math.max(0, (current - previous) * member.factor);
+                count += 1;
+            }
+        }
+        if (count > 0) {
+            hourlyRaw[t] = sum / count;
+        }
+    }
+
+    return hourlyRaw;
+}
+
 function nearestTimeIndex(times, targetDate) {
     if (!Array.isArray(times) || !times.length) return 0;
     const targetMs = targetDate.getTime();
@@ -517,6 +588,12 @@ function normalizeEnsembleWeatherData(rawData, lat, lon) {
         normalized.hourly_units.precipitation_probability = '%';
     }
 
+    const derivedSnow = derivePositiveSnowDepthChange(rawData.hourly, rawData.hourly_units, normalized.hourly.time.length);
+    if (derivedSnow) {
+        normalized.hourly.snowfall = normalizeAggregatedSeries(derivedSnow, { decimals: 2, clampAbsBelow: 0.01 });
+        normalized.hourly_units.snowfall = 'inch';
+    }
+
     const dailyTime = rawData.daily?.time ? [...rawData.daily.time] : [...new Set(normalized.hourly.time.map((time) => time.split('T')[0]))];
     normalized.daily.time = dailyTime;
 
@@ -568,6 +645,15 @@ function normalizeEnsembleWeatherData(rawData, lat, lon) {
             dailyPostProcess.precipitation_probability_max
         );
         normalized.daily_units.precipitation_probability_max = '%';
+    }
+
+    if (derivedSnow && dailyTime.length) {
+        const dailyRaw = summarizeDailyFromHourly(
+            { time: normalized.hourly.time, snowfall: derivedSnow },
+            dailyTime
+        ).snowfall_sum;
+        normalized.daily.snowfall_sum = normalizeAggregatedSeries(dailyRaw, { decimals: 2, clampAbsBelow: 0.1 });
+        normalized.daily_units.snowfall_sum = 'inch';
     }
 
     const sunriseSeries = findEnsembleSeries(rawData.daily, 'sunrise');
@@ -1823,7 +1909,7 @@ async function fetchWeather(lat, lon) {
 
     try {
         // Make direct request to Open-Meteo ensemble endpoint from browser (uses user's IP, not shared Cloudflare IP)
-        const weatherResponse = await fetch(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${lat}&longitude=${lon}&models=icon_seamless,gfs_seamless,ecmwf_ifs025&hourly=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation_probability,precipitation,snowfall,surface_pressure,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,shortwave_radiation,is_day,apparent_temperature,dew_point_2m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant,wind_gusts_10m_max,precipitation_probability_max,snowfall_sum,uv_index_max,sunrise,sunset&forecast_days=14&past_days=2&temperature_unit=fahrenheit&windspeed_unit=mph&precipitation_unit=inch&timezone=auto`);
+        const weatherResponse = await fetch(`https://ensemble-api.open-meteo.com/v1/ensemble?latitude=${lat}&longitude=${lon}&models=icon_seamless,gfs_seamless,ecmwf_ifs025&hourly=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation_probability,precipitation,snowfall,snow_depth,surface_pressure,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,shortwave_radiation,is_day,apparent_temperature,dew_point_2m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant,wind_gusts_10m_max,precipitation_probability_max,snowfall_sum,uv_index_max,sunrise,sunset&forecast_days=14&past_days=2&temperature_unit=fahrenheit&windspeed_unit=mph&precipitation_unit=inch&timezone=auto`);
 
         // Check for rate limiting before parsing JSON
         if (weatherResponse.status === 429) {
