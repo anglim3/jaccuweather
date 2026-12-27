@@ -9,7 +9,7 @@ struct HealthPollenView: View {
     private var theme: JWPalette { JWPalette.forScheme(colorScheme) }
 
     var body: some View {
-        TabScreenScroll {
+        TabScreenScroll(scrollTo: LaunchArgs.anchor) {
             if model.showsWeatherSkeleton {
                 HealthSkeleton().transition(.opacity)
             } else if let weather = model.weather {
@@ -18,6 +18,9 @@ struct HealthPollenView: View {
                 // the Health card stays offscreen at the current scroll offset.
                 VStack(alignment: .leading, spacing: JWMetrics.sectionGap) {
                     todayCard(weather)
+                    if let airUV = airUVCard(weather) {
+                        airUV.id("air-uv")
+                    }
                     if let pollen = model.pollen, pollenHasReading(pollen) {
                         pollenCard(pollen)
                     }
@@ -42,12 +45,47 @@ struct HealthPollenView: View {
     private func todayCard(_ weather: WeatherBundle) -> some View {
         let health = model.health
         let nice = niceDisplay(health)
+        let aq = health?.airQuality ?? AirQualityBreakdown.from(pollen: model.pollen)
+        let uv = health?.uv ?? UVHealthSummary.from(weather: weather)
+        let comfort = health?.airComfort ?? AirComfortSummary.from(weather: weather)
+        let mosquito = health?.mosquito ?? MosquitoSummary.from(weather: weather)
         return WeatherCard(title: "Today", titleStyle: .section) {
             VStack(alignment: .leading, spacing: 0) {
-                if let aqi = USAQIDisplay.from(current: model.pollen?.map("current")) {
-                    airRow(aqi)
+                if let aqi = aq.current {
+                    NavigationLink {
+                        MethodologySheet(kind: .airQuality, weather: weather, pollen: model.pollen)
+                    } label: {
+                        airRow(aqi, detail: aq.rowDetail)
+                    }
+                    .buttonStyle(.plain)
                     hairline
                 }
+                NavigationLink {
+                    MethodologySheet(kind: .uv, weather: weather, pollen: model.pollen)
+                } label: {
+                    scoreRow(
+                        title: "UV",
+                        icon: "uv-index",
+                        value: uv.label == "No data" ? "—" : uv.label,
+                        detail: uv.detail,
+                        tint: tone(uv.label)
+                    )
+                }
+                .buttonStyle(.plain)
+                hairline
+                NavigationLink {
+                    MethodologySheet(kind: .airComfort, weather: weather, pollen: model.pollen)
+                } label: {
+                    scoreRow(
+                        title: "Air Comfort",
+                        icon: comfort.icon,
+                        value: comfort.label == "No data" ? "—" : comfort.label,
+                        detail: comfort.detail,
+                        tint: tone(comfort.label)
+                    )
+                }
+                .buttonStyle(.plain)
+                hairline
                 NavigationLink {
                     MethodologySheet(kind: .sinus, weather: weather, pollen: model.pollen)
                 } label: {
@@ -79,6 +117,20 @@ struct HealthPollenView: View {
                 }
                 hairline
                 NavigationLink {
+                    MethodologySheet(kind: .mosquito, weather: weather, pollen: model.pollen)
+                } label: {
+                    scoreRow(
+                        title: "Mosquito",
+                        icon: "water",
+                        iconFolder: "alerts",
+                        value: mosquito.label == "No data" ? "—" : mosquito.label,
+                        detail: mosquito.detail,
+                        tint: tone(mosquito.label)
+                    )
+                }
+                .buttonStyle(.plain)
+                hairline
+                NavigationLink {
                     MethodologySheet(kind: .nice, weather: weather, pollen: model.pollen)
                 } label: {
                     scoreRow(
@@ -92,6 +144,174 @@ struct HealthPollenView: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    private struct AirUVDayRow: Identifiable {
+        var id: String { date }
+        let index: Int
+        let date: String
+        let aqi: DailyAQIItem?
+        let uv: DailyUVItem?
+    }
+
+    private func airUVCard(_ weather: WeatherBundle) -> AnyView? {
+        let aq = model.health?.airQuality ?? AirQualityBreakdown.from(pollen: model.pollen)
+        let uv = model.health?.uv ?? UVHealthSummary.from(weather: weather)
+        if aq.daily.isEmpty && uv.daily.isEmpty { return nil }
+
+        let aqiByDate = Dictionary(uniqueKeysWithValues: aq.daily.map { ($0.date, $0) })
+        let uvByDate = Dictionary(uniqueKeysWithValues: uv.daily.map { ($0.date, $0) })
+
+        var orderedDates: [String] = []
+        for item in uv.daily where !orderedDates.contains(item.date) {
+            orderedDates.append(item.date)
+        }
+        for item in aq.daily where !orderedDates.contains(item.date) {
+            orderedDates.append(item.date)
+        }
+        orderedDates.sort()
+        let rows = orderedDates.prefix(5).enumerated().map { idx, date in
+            AirUVDayRow(index: idx, date: date, aqi: aqiByDate[date], uv: uvByDate[date])
+        }
+        guard !rows.isEmpty else { return nil }
+        let showAQI = !aq.daily.isEmpty
+
+        return AnyView(
+            WeatherCard(title: "5-Day Air & UV", titleStyle: .section) {
+                ViewThatFits(in: .horizontal) {
+                    airUVGrid(rows, showAQI: showAQI).fixedSize(horizontal: true, vertical: false)
+                    airUVStacked(rows, showAQI: showAQI)
+                }
+            }
+            .accessibilityIdentifier("air-uv-forecast-card")
+        )
+    }
+
+    private func airUVGrid(_ rows: [AirUVDayRow], showAQI: Bool) -> some View {
+        Grid(alignment: .center, horizontalSpacing: 14, verticalSpacing: 10) {
+            GridRow {
+                Text(" ")
+                    .gridColumnAlignment(.leading)
+                if showAQI {
+                    columnHeader("AQI")
+                }
+                columnHeader("UV")
+            }
+            ForEach(rows) { row in
+                GridRow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(dayTitle(row.date, index: row.index))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.text)
+                        Text(daySubtitle(row.date))
+                            .font(.caption)
+                            .foregroundStyle(theme.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if showAQI {
+                        if let aqi = row.aqi {
+                            let tint = JWTone.color(forAQI: aqi.colorToken)
+                            HStack(spacing: 4) {
+                                Text("\(aqi.value)")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(tint)
+                                Text(aqi.shortCategory)
+                                    .foregroundStyle(tint)
+                            }
+                            .font(.subheadline)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        } else {
+                            Text("—")
+                                .font(.subheadline)
+                                .foregroundStyle(theme.muted)
+                        }
+                    }
+                    if let uv = row.uv {
+                        let tint = tone(uv.label)
+                        HStack(spacing: 4) {
+                            Text("\(uv.peakRounded)")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(tint)
+                            Text(uv.label)
+                                .foregroundStyle(tint)
+                        }
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    } else {
+                        Text("—")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.muted)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(airUVAccessibilityLabel(row, showAQI: showAQI))
+            }
+        }
+    }
+
+    private func airUVStacked(_ rows: [AirUVDayRow], showAQI: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(dayTitle(row.date, index: row.index)) · \(daySubtitle(row.date))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.text)
+                    if showAQI {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("AQI")
+                                .foregroundStyle(theme.muted)
+                            Spacer(minLength: 8)
+                            if let aqi = row.aqi {
+                                Text("\(aqi.value) \(aqi.shortCategory)")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(JWTone.color(forAQI: aqi.colorToken))
+                                    .multilineTextAlignment(.trailing)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text("—")
+                                    .foregroundStyle(theme.muted)
+                            }
+                        }
+                        .font(.body)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("UV")
+                            .foregroundStyle(theme.muted)
+                        Spacer(minLength: 8)
+                        if let uv = row.uv {
+                            Text("\(uv.peakRounded) \(uv.label)")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(tone(uv.label))
+                                .multilineTextAlignment(.trailing)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("—")
+                                .foregroundStyle(theme.muted)
+                        }
+                    }
+                    .font(.body)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(airUVAccessibilityLabel(row, showAQI: showAQI))
+            }
+        }
+    }
+
+    private func airUVAccessibilityLabel(_ row: AirUVDayRow, showAQI: Bool) -> String {
+        var parts = [dayTitle(row.date, index: row.index)]
+        if showAQI {
+            if let aqi = row.aqi {
+                parts.append("AQI \(aqi.value) \(aqi.category)")
+            } else {
+                parts.append("AQI unavailable")
+            }
+        }
+        if let uv = row.uv {
+            parts.append("UV peak \(uv.peakRounded) \(uv.label)")
+        }
+        return parts.joined(separator: ", ")
     }
 
     /// A measured level, including a reported zero ("None"). Missing fields are not a reading.
@@ -180,50 +400,41 @@ struct HealthPollenView: View {
             .frame(height: 1)
     }
 
-    private func airRow(_ reading: USAQIDisplay) -> some View {
+    private func airRow(_ reading: USAQIDisplay, detail: String) -> some View {
         let tint = JWTone.color(forAQI: reading.colorToken)
-        return HStack(alignment: .center, spacing: 12) {
-            SVGIconView(fileName: "smoke.svg", folder: "cards", pointSize: 22)
-                .frame(width: 28, height: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Air quality")
-                    .font(.subheadline)
-                    .foregroundStyle(theme.muted)
-                Text(reading.category)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Text("\(reading.value)")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(tint)
-                .lineLimit(1)
-        }
+        return scoreRowBar(
+            title: "Air quality",
+            icon: "smoke",
+            value: "\(reading.value)",
+            detail: detail,
+            tint: tint
+        )
         .padding(.vertical, 10)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("air-quality-card")
-        .accessibilityLabel("Air Quality \(reading.value), \(reading.category)")
+        .accessibilityLabel("Air Quality \(reading.value), \(detail)")
+        .accessibilityHint("Shows pollutant details and 5-day forecast")
     }
 
-    private func scoreRow(title: String, symbol: String? = nil, icon: String? = nil, value: String, detail: String, tint: Color) -> some View {
+    private func scoreRow(title: String, symbol: String? = nil, icon: String? = nil, iconFolder: String = "cards", value: String, detail: String, tint: Color) -> some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                scoreRowStack(title: title, symbol: symbol, icon: icon, value: value, detail: detail, tint: tint)
+                scoreRowStack(title: title, symbol: symbol, icon: icon, iconFolder: iconFolder, value: value, detail: detail, tint: tint)
             } else {
-                scoreRowBar(title: title, symbol: symbol, icon: icon, value: value, detail: detail, tint: tint)
+                scoreRowBar(title: title, symbol: symbol, icon: icon, iconFolder: iconFolder, value: value, detail: detail, tint: tint)
             }
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(detail.isEmpty ? "\(title), \(value)" : "\(title), \(value), \(detail)")
-        .accessibilityHint("Shows how this score is calculated")
+        .accessibilityHint("Shows score details")
     }
 
-    private func scoreRowBar(title: String, symbol: String? = nil, icon: String? = nil, value: String, detail: String, tint: Color) -> some View {
+    private func scoreRowBar(title: String, symbol: String? = nil, icon: String? = nil, iconFolder: String = "cards", value: String, detail: String, tint: Color) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            tileIcon(symbol: symbol, icon: icon)
+            tileIcon(symbol: symbol, icon: icon, folder: iconFolder)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.subheadline)
@@ -248,10 +459,10 @@ struct HealthPollenView: View {
         }
     }
 
-    private func scoreRowStack(title: String, symbol: String? = nil, icon: String? = nil, value: String, detail: String, tint: Color) -> some View {
+    private func scoreRowStack(title: String, symbol: String? = nil, icon: String? = nil, iconFolder: String = "cards", value: String, detail: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 12) {
-                tileIcon(symbol: symbol, icon: icon)
+                tileIcon(symbol: symbol, icon: icon, folder: iconFolder)
                 Text(title)
                     .font(.title3)
                     .foregroundStyle(theme.muted)
@@ -296,10 +507,15 @@ struct HealthPollenView: View {
     }
 
     @ViewBuilder
-    private func tileIcon(symbol: String? = nil, icon: String? = nil) -> some View {
+    private func tileIcon(symbol: String? = nil, icon: String? = nil, folder: String = "cards") -> some View {
         if let icon {
-            SVGIconView(fileName: icon + ".svg", folder: "cards", pointSize: 22)
-                .frame(width: 28, height: 28)
+            SVGIconView(
+                fileName: icon + ".svg",
+                folder: folder,
+                pointSize: 22,
+                contentViewBox: icon == "water" ? "28 42 72 46" : nil
+            )
+            .frame(width: 28, height: 28)
         } else if let symbol {
             // A font-sized symbol grows with Dynamic Type and paints outside a
             // fixed frame, covering the title. Draw it to a fixed box instead.

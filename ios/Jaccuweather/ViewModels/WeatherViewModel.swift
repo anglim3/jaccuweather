@@ -1284,11 +1284,7 @@ final class WeatherViewModel {
     }
 
     private static func strippingUsAqi(_ pollen: JSONMap) -> JSONMap {
-        var root = pollen.raw
-        var current = JSONMap(root["current"]).raw
-        current.removeValue(forKey: "us_aqi")
-        root["current"] = current
-        return JSONMap(root)
+        PollenUsAqi.stripping(pollen)
     }
 
     private static func healthOffMain(weather: WeatherBundle, pollen: JSONMap?) async -> CachedHealth {
