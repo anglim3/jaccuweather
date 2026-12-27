@@ -1694,6 +1694,8 @@ struct DerivedForecast {
             let highAvg = (b != nil && b!.cloudHighCount > 0) ? (b!.cloudHighSum / Double(b!.cloudHighCount)) : 0
             let pressureHpa = b?.noonPressure ?? b?.firstPressure
             let pressureInHg = pressureHpa.map { $0 * 0.02953 } ?? 0
+            let dayPrecip = dayPrecips.indices.contains(index) ? dayPrecips[index] : nil
+            let daySnowSum = (daySnow.indices.contains(index) ? daySnow[index] : nil) ?? 0
             return DayRow(
                 id: index,
                 date: date,
@@ -1704,7 +1706,7 @@ struct DerivedForecast {
                 code: codeInt,
                 high: dayHighs.indices.contains(index) ? dayHighs[index] : nil,
                 low: dayLows.indices.contains(index) ? dayLows[index] : nil,
-                precip: dayPrecips.indices.contains(index) ? dayPrecips[index] : nil,
+                precip: dayPrecip,
                 precipChance: chance.map { Int($0) },
                 uv: dayUVs.indices.contains(index) ? dayUVs[index] : nil,
                 wind: dayWinds.indices.contains(index) ? dayWinds[index] : nil,
@@ -1714,8 +1716,16 @@ struct DerivedForecast {
                 sunset: sunset,
                 sunriseClock: clock(sunrise),
                 sunsetClock: clock(sunset),
-                iconFile: Self.weatherIconFile(code: codeInt, isDay: true, precipProbability: chance),
-                snowSum: (daySnow.indices.contains(index) ? daySnow[index] : nil) ?? 0,
+                iconFile: Self.weatherIconFile(
+                    code: ForecastDisplay.resolvedDailyWeatherCode(
+                        codeInt,
+                        precipProbability: chance,
+                        rainAmount: dayPrecip,
+                        snowAmount: daySnowSum
+                    ),
+                    isDay: true
+                ),
+                snowSum: daySnowSum,
                 gust: dayGust.indices.contains(index) ? dayGust[index] : nil,
                 humidityAvg: humAvg,
                 cloudLowAvg: lowAvg,

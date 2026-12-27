@@ -17,6 +17,7 @@ enum ForecastDisplay {
     }
 
     static let hPaToInHg = 0.02953
+    static let minVisibleRainInches: Double = 0.05
 
     static let utcCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -117,8 +118,38 @@ enum ForecastDisplay {
         return "\(day) \(compact)"
     }
 
+    static func isNegligibleRain(amount: Double?, snow: Double = 0) -> Bool {
+        if snow.isFinite && snow > 0 { return false }
+        if let amount, amount.isFinite {
+            return amount < minVisibleRainInches
+        }
+        return false
+    }
+
+    static func resolvedDailyWeatherCode(
+        _ code: Int?,
+        precipProbability: Double?,
+        rainAmount: Double?,
+        snowAmount: Double = 0
+    ) -> Int? {
+        guard let c = code else { return nil }
+        let isRainLike: Bool
+        switch c {
+        case 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99:
+            isRainLike = true
+        default:
+            isRainLike = false
+        }
+        guard isRainLike else { return c }
+        let lowChance = precipProbability != nil && precipProbability! <= 30
+        if lowChance || isNegligibleRain(amount: rainAmount, snow: snowAmount) {
+            return 2
+        }
+        return c
+    }
+
     /// Chance and amount worth a glance on a collapsed day row, with rain/snow kind.
-    /// Dry hours stay off the row; the expanded detail still lists them.
+    /// Dry hours and negligible rain traces stay off the row; expanded detail still lists them.
     static func precipCue(chance: Int?, amount: Double?, snow: Double) -> PrecipCue? {
         let validChance = (chance ?? 0) > 0 ? chance : nil
         let chanceText = validChance.map { "\($0)%" }
@@ -129,18 +160,15 @@ enum ForecastDisplay {
             let spoken = chanceText.map { "\($0), \(spokenAmount)" } ?? spokenAmount
             return PrecipCue(kind: .snow, chanceText: chanceText, amountText: amountText, spoken: spoken)
         }
-        let rainAmount = amount.flatMap { $0.isFinite ? $0 : nil } ?? 0
-        guard (validChance ?? 0) >= 10 || rainAmount >= 0.01 else { return nil }
-        let amountText = rainAmount >= 0.01 ? compactInches(rainAmount, places: 2) : nil
-        let spoken: String
-        if let chanceText, amountText != nil {
-            spoken = "\(chanceText), \(inches(rainAmount, places: 2).replacingOccurrences(of: " in", with: " inches")) rain"
-        } else if amountText != nil {
-            spoken = "\(inches(rainAmount, places: 2).replacingOccurrences(of: " in", with: " inches")) rain"
-        } else {
-            spoken = "\(chanceText!) chance of rain"
+        if let rainAmount = amount, rainAmount.isFinite {
+            guard rainAmount >= minVisibleRainInches else { return nil }
+            let amountText = compactInches(rainAmount, places: 2)
+            let spokenAmount = "\(inches(rainAmount, places: 2).replacingOccurrences(of: " in", with: " inches")) rain"
+            let spoken = chanceText.map { "\($0), \(spokenAmount)" } ?? spokenAmount
+            return PrecipCue(kind: .rain, chanceText: chanceText, amountText: amountText, spoken: spoken)
         }
-        return PrecipCue(kind: .rain, chanceText: chanceText, amountText: amountText, spoken: spoken)
+        guard (validChance ?? 0) >= 30 else { return nil }
+        return PrecipCue(kind: .rain, chanceText: chanceText, amountText: nil, spoken: "\(chanceText!) chance of rain")
     }
 
     static func rainDetail(chance: Int?, amount: Double?) -> String {
