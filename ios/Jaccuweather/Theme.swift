@@ -209,11 +209,12 @@ enum JWTone {
 
     static func color(forLabel label: String) -> Color {
         switch label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "low", "excellent": return green
+        case "low", "excellent", "comfortable": return green
         case "nice": return lime
-        case "moderate", "elevated", "fair": return yellow
-        case "high": return orange
-        case "very high", "poor": return red
+        case "dry", "freezing", "chilly": return blue
+        case "moderate", "elevated", "fair", "humid": return yellow
+        case "high", "very cold", "muggy", "heat stress": return orange
+        case "very high", "poor", "extreme", "extreme cold", "dangerous heat", "oppressive": return red
         default: return JWPalette.dark.faint
         }
     }

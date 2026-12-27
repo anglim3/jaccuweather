@@ -31,8 +31,8 @@ enum APIEndpoints {
         "snowfall_sum", "uv_index_max", "sunrise", "sunset"
     ].joined(separator: ",")
 
-    static let pollenCurrent = "us_aqi,pm10,pm2_5,ozone,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen"
-    static let pollenHourly = "alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen"
+    static let pollenCurrent = "us_aqi,pm10,pm2_5,ozone,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide,dust,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen"
+    static let pollenHourly = "us_aqi,pm2_5,ozone,dust,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen"
 
     /// Exact ensemble request used by public/app.js fetchWeather().
     static func ensemble(latitude: Double, longitude: Double) -> URL {

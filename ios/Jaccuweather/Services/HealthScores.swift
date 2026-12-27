@@ -7,18 +7,36 @@ struct CachedHealth: Equatable {
     var allergyDetail: String
     var niceScore: Int?
     var niceLabel: String
+    var airQuality: AirQualityBreakdown
+    var uv: UVHealthSummary
+    var airComfort: AirComfortSummary
+    var mosquito: MosquitoSummary
 
     static func make(weather: WeatherBundle, pollen: JSONMap?) -> CachedHealth {
+        let todayStr = weather.daily.strings("time")[safe: weather.todayIndex]
+        let todayAvg = JSONMap(LogicEngine.shared.object("calculateDailyAveragesForDateString", [weather.hourly.raw, todayStr as Any]))
         let sinus = HealthScores.sinus(from: weather)
         let allergy = HealthScores.allergy(pollen: pollen, weather: weather)
         let nice = HealthScores.niceWeather(from: weather)
+        let airQuality = AirQualityBreakdown.from(pollen: pollen)
+        let uv = UVHealthSummary.from(weather: weather)
+        let airComfort = AirComfortSummary.from(weather: weather)
+        let mosquito = MosquitoSummary.from(
+            weather: weather,
+            avgHumidity: todayAvg.number("avgHumidity"),
+            maxWind: todayAvg.number("windMax")
+        )
         return CachedHealth(
             sinusLabel: sinus.label,
             sinusDetail: sinus.detail,
             allergyLabel: allergy.label,
             allergyDetail: allergy.detail,
             niceScore: nice.score,
-            niceLabel: nice.score == nil ? "" : nice.label
+            niceLabel: nice.score == nil ? "" : nice.label,
+            airQuality: airQuality,
+            uv: uv,
+            airComfort: airComfort,
+            mosquito: mosquito
         )
     }
 }
@@ -78,6 +96,16 @@ enum HealthScores {
         let score = breakdown.int("score")
         let label = JSONMap(LogicEngine.shared.object("getNiceWeatherLabel", [score as Any])).string("label") ?? "—"
         return (score, label, breakdown.maps("factors"))
+    }
+
+    static func mosquito(from weather: WeatherBundle) -> MosquitoSummary {
+        let todayStr = weather.daily.strings("time")[safe: weather.todayIndex]
+        let todayAvg = JSONMap(LogicEngine.shared.object("calculateDailyAveragesForDateString", [weather.hourly.raw, todayStr as Any]))
+        return MosquitoSummary.from(
+            weather: weather,
+            avgHumidity: todayAvg.number("avgHumidity"),
+            maxWind: todayAvg.number("windMax")
+        )
     }
 }
 
