@@ -1068,13 +1068,15 @@ enum SVGLayerBuilder {
         displayScale: CGFloat = 2
     ) -> (root: CALayer, viewBox: CGRect) {
         let activeViewBox = SVGNumberScanner.parseViewBox(contentViewBox) ?? document.viewBox
-        let root = CALayer()
-        root.anchorPoint = .zero
-        root.bounds = .zero
-        root.position = .zero
-        root.contentsScale = displayScale
+        let canvasBounds = CGRect(
+            x: 0,
+            y: 0,
+            width: max(document.viewBox.width, document.viewBox.maxX, 1),
+            height: max(document.viewBox.height, document.viewBox.maxY, 1)
+        )
+        let root = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
         for child in document.rootChildren {
-            let layer = buildNode(child, document: document, displayScale: displayScale)
+            let layer = buildNode(child, document: document, canvasBounds: canvasBounds, displayScale: displayScale)
             root.addSublayer(layer)
         }
         return (root, activeViewBox)
@@ -1083,13 +1085,14 @@ enum SVGLayerBuilder {
     private static func buildNode(
         _ node: SVGNode,
         document: SVGDocument,
+        canvasBounds: CGRect,
         displayScale: CGFloat
     ) -> CALayer {
-        let contentLayer = makeZeroLayer(displayScale: displayScale)
+        let contentLayer = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
         switch node.kind {
         case .group:
             for child in node.children {
-                contentLayer.addSublayer(buildNode(child, document: document, displayScale: displayScale))
+                contentLayer.addSublayer(buildNode(child, document: document, canvasBounds: canvasBounds, displayScale: displayScale))
             }
         case .shape(let geometry):
             let cgPath = SVGPathParser.cgPath(for: geometry)
@@ -1098,21 +1101,22 @@ enum SVGLayerBuilder {
 
         var workingLayer = contentLayer
 
-        if let clipId = node.clipPathId, let clipNodes = document.clipPaths[clipId], let maskLayer = buildMaskLayer(nodes: clipNodes, displayScale: displayScale) {
-            let masked = makeZeroLayer(displayScale: displayScale)
+        if let clipId = node.clipPathId, let clipNodes = document.clipPaths[clipId], let maskLayer = buildMaskLayer(nodes: clipNodes, canvasBounds: canvasBounds, displayScale: displayScale) {
+            let masked = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
             masked.mask = maskLayer
             masked.addSublayer(workingLayer)
             workingLayer = masked
         }
 
-        if let maskId = node.maskId, let maskNodes = document.masks[maskId], let maskLayer = buildMaskLayer(nodes: maskNodes, displayScale: displayScale) {
-            let masked = makeZeroLayer(displayScale: displayScale)
+        if let maskId = node.maskId, let maskNodes = document.masks[maskId], let maskLayer = buildMaskLayer(nodes: maskNodes, canvasBounds: canvasBounds, displayScale: displayScale) {
+            let masked = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
             masked.mask = maskLayer
             masked.addSublayer(workingLayer)
             workingLayer = masked
         }
 
-        if node.style.opacity < 1 {
+        let hasOpacityAnimation = node.animations.contains { $0.kind == .opacity }
+        if !hasOpacityAnimation && node.style.opacity < 1 {
             workingLayer.opacity = node.style.opacity
         }
 
@@ -1121,7 +1125,7 @@ enum SVGLayerBuilder {
             switch anim.kind {
             case .opacity:
                 let keyAnim = makeOpacityAnimation(anim, now: now)
-                if anim.begin > 0, let first = anim.opacityValues.first {
+                if !anim.repeatIndefinite, anim.begin > 0, let first = anim.opacityValues.first {
                     workingLayer.opacity = first
                 }
                 workingLayer.add(keyAnim, forKey: "svg-opacity")
@@ -1129,28 +1133,24 @@ enum SVGLayerBuilder {
             case .rotate:
                 if let pivot = sharedRotationPivot(anim.transformValues) {
                     let pivotLayer = CALayer()
-                    pivotLayer.bounds = .zero
-                    pivotLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+                    pivotLayer.bounds = canvasBounds
+                    pivotLayer.anchorPoint = CGPoint(x: pivot.x / canvasBounds.width, y: pivot.y / canvasBounds.height)
                     pivotLayer.position = pivot
                     pivotLayer.contentsScale = displayScale
-
-                    let offsetLayer = makeZeroLayer(displayScale: displayScale)
-                    offsetLayer.position = CGPoint(x: -pivot.x, y: -pivot.y)
-                    offsetLayer.addSublayer(workingLayer)
-                    pivotLayer.addSublayer(offsetLayer)
+                    pivotLayer.addSublayer(workingLayer)
 
                     let keyAnim = makeRotationZAnimation(anim, now: now)
                     pivotLayer.add(keyAnim, forKey: "svg-rotate")
                     workingLayer = pivotLayer
                 } else {
-                    let animLayer = makeZeroLayer(displayScale: displayScale)
+                    let animLayer = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
                     animLayer.addSublayer(workingLayer)
                     animLayer.add(makeTransformAnimation(anim, now: now), forKey: "svg-transform")
                     workingLayer = animLayer
                 }
 
             case .translate, .scale:
-                let animLayer = makeZeroLayer(displayScale: displayScale)
+                let animLayer = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
                 animLayer.addSublayer(workingLayer)
                 animLayer.add(makeTransformAnimation(anim, now: now), forKey: "svg-transform")
                 workingLayer = animLayer
@@ -1158,7 +1158,7 @@ enum SVGLayerBuilder {
         }
 
         if node.transform != .identity {
-            let outer = makeZeroLayer(displayScale: displayScale)
+            let outer = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
             outer.transform = CATransform3DMakeAffineTransform(node.transform)
             outer.addSublayer(workingLayer)
             return outer
@@ -1259,9 +1259,9 @@ enum SVGLayerBuilder {
         return layer
     }
 
-    private static func buildMaskLayer(nodes: [SVGNode], displayScale: CGFloat) -> CALayer? {
+    private static func buildMaskLayer(nodes: [SVGNode], canvasBounds: CGRect, displayScale: CGFloat) -> CALayer? {
         guard !nodes.isEmpty else { return nil }
-        let container = makeZeroLayer(displayScale: displayScale)
+        let container = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
         for node in nodes {
             guard case .shape(let geometry) = node.kind else { continue }
             let shape = CAShapeLayer()
@@ -1276,7 +1276,7 @@ enum SVGLayerBuilder {
             shape.fillRule = node.style.fillRule
             shape.contentsScale = displayScale
             if node.transform != .identity {
-                let outer = makeZeroLayer(displayScale: displayScale)
+                let outer = makeCanvasLayer(bounds: canvasBounds, displayScale: displayScale)
                 outer.transform = CATransform3DMakeAffineTransform(node.transform)
                 outer.addSublayer(shape)
                 container.addSublayer(outer)
@@ -1287,15 +1287,27 @@ enum SVGLayerBuilder {
         return container
     }
 
+    private static func applyTiming(to ca: CAKeyframeAnimation, anim: SVGAnimation, now: CFTimeInterval) {
+        ca.duration = anim.duration
+        ca.repeatCount = anim.repeatIndefinite ? .infinity : 1
+        if anim.repeatIndefinite {
+            ca.beginTime = 0
+            if anim.begin > 0 {
+                let rem = anim.begin.truncatingRemainder(dividingBy: anim.duration)
+                ca.timeOffset = (anim.duration - rem).truncatingRemainder(dividingBy: anim.duration)
+            }
+        } else {
+            ca.beginTime = now + anim.begin
+        }
+        ca.isRemovedOnCompletion = false
+        ca.fillMode = .both
+    }
+
     private static func makeOpacityAnimation(_ anim: SVGAnimation, now: CFTimeInterval) -> CAKeyframeAnimation {
         let ca = CAKeyframeAnimation(keyPath: "opacity")
         ca.values = anim.opacityValues.map { NSNumber(value: $0) }
-        ca.duration = anim.duration
         ca.keyTimes = resolvedKeyTimes(count: anim.opacityValues.count, explicit: anim.keyTimes)
-        ca.repeatCount = anim.repeatIndefinite ? .infinity : 1
-        ca.beginTime = now + anim.begin
-        ca.isRemovedOnCompletion = false
-        ca.fillMode = .both
+        applyTiming(to: ca, anim: anim, now: now)
         return ca
     }
 
@@ -1303,17 +1315,13 @@ enum SVGLayerBuilder {
         let ca = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         let radians = anim.transformValues.map { Double(($0.first ?? 0) * .pi / 180.0) }
         ca.values = radians.map { NSNumber(value: $0) }
-        ca.duration = anim.duration
         ca.keyTimes = resolvedKeyTimes(count: radians.count, explicit: anim.keyTimes)
         if anim.isSpline && anim.keySplines.count == max(radians.count - 1, 0) {
             ca.timingFunctions = anim.keySplines.map {
                 CAMediaTimingFunction(controlPoints: $0.0, $0.1, $0.2, $0.3)
             }
         }
-        ca.repeatCount = anim.repeatIndefinite ? .infinity : 1
-        ca.beginTime = now + anim.begin
-        ca.isRemovedOnCompletion = false
-        ca.fillMode = .both
+        applyTiming(to: ca, anim: anim, now: now)
         return ca
     }
 
@@ -1350,17 +1358,13 @@ enum SVGLayerBuilder {
             return NSValue(caTransform3D: matrix)
         }
         ca.values = matrices
-        ca.duration = anim.duration
         ca.keyTimes = resolvedKeyTimes(count: matrices.count, explicit: anim.keyTimes)
         if anim.isSpline && anim.keySplines.count == max(matrices.count - 1, 0) {
             ca.timingFunctions = anim.keySplines.map {
                 CAMediaTimingFunction(controlPoints: $0.0, $0.1, $0.2, $0.3)
             }
         }
-        ca.repeatCount = anim.repeatIndefinite ? .infinity : 1
-        ca.beginTime = now + anim.begin
-        ca.isRemovedOnCompletion = false
-        ca.fillMode = .both
+        applyTiming(to: ca, anim: anim, now: now)
         return ca
     }
 
@@ -1383,10 +1387,10 @@ enum SVGLayerBuilder {
         return (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
     }
 
-    private static func makeZeroLayer(displayScale: CGFloat) -> CALayer {
+    private static func makeCanvasLayer(bounds: CGRect, displayScale: CGFloat) -> CALayer {
         let layer = CALayer()
         layer.anchorPoint = .zero
-        layer.bounds = .zero
+        layer.bounds = bounds
         layer.position = .zero
         layer.contentsScale = displayScale
         return layer

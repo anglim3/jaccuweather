@@ -132,6 +132,14 @@ for url in svgFiles {
                 layerAnimCount += 1
                 if let a = l.animation(forKey: k) {
                     require(a.isRemovedOnCompletion == false, "animation must persist in \\(url.lastPathComponent)")
+                    require(a.beginTime == 0, "repeating animation must use beginTime == 0 in \\(url.lastPathComponent)")
+                    if k == "svg-opacity" {
+                        require(l.bounds.width >= 128 && l.bounds.height >= 128, "opacity-animated layer must have non-zero canvas bounds in \\(url.lastPathComponent)")
+                        require(l.opacity > 0, "opacity-animated layer must not have permanent opacity 0 in \\(url.lastPathComponent)")
+                        for child in collectLayers(l) where child !== l {
+                            require(child.opacity > 0, "descendant of opacity-animated layer must not have permanent opacity 0 in \\(url.lastPathComponent)")
+                        }
+                    }
                 }
             }
         }
@@ -150,6 +158,27 @@ require(layerAnimCount == 291, "expected 291 attached CAAnimations, got \\(layer
 require(shapeLayerCount > 300, "expected >300 CAShapeLayers, got \\(shapeLayerCount)")
 require(gradientLayerCount >= 140, "expected >=140 CAGradientLayers, got \\(gradientLayerCount)")
 require(transformCount >= 8, "expected >=8 transformed nodes, got \\(transformCount)")
+
+for rainName in ["overcast-day-rain.svg", "partly-cloudy-day-rain.svg"] {
+    let rainURL = URL(fileURLWithPath: iconsRoot).appendingPathComponent("weather").appendingPathComponent(rainName)
+    let rainData = try Data(contentsOf: rainURL)
+    guard let rainDoc = SVGDocumentParser.parse(data: rainData) else {
+        require(false, "failed to parse \\(rainName)")
+        continue
+    }
+    let builtRain = SVGLayerBuilder.build(document: rainDoc, contentViewBox: nil, displayScale: 3)
+    var opacityOffsets: [CFTimeInterval] = []
+    for l in collectLayers(builtRain.root) {
+        if let anim = l.animation(forKey: "svg-opacity") {
+            require(anim.beginTime == 0, "\\(rainName) opacity anim beginTime must be 0")
+            require(l.bounds == CGRect(x: 0, y: 0, width: 128, height: 128), "\\(rainName) opacity anim layer bounds must be 128x128")
+            opacityOffsets.append(anim.timeOffset)
+        }
+    }
+    require(opacityOffsets.count >= 3, "\\(rainName) must have >=3 opacity-animated raindrop layers")
+    require(Set(opacityOffsets.map { Int(($0 * 1000).rounded()) }).count >= 2, "\\(rainName) raindrops must have staggered timeOffset phases")
+}
+
 print("OK files=\\(svgFiles.count) grads=\\(gradientCount) clips=\\(clipPathCount) masks=\\(maskCount) anims=\\(animationCount) shapes=\\(shapeLayerCount) gradLayers=\\(gradientLayerCount)")
 `;
     fs.writeFileSync(harnessPath, harness, 'utf8');
