@@ -190,6 +190,19 @@ struct HealthAdditionsCheck {
         let noTemp = MosquitoSummary.evaluate(highTemp: nil, currentTemp: Double.nan, avgHumidity: 60, dewPoint: 50, maxWind: 5, rain48h: 0)
         check(noTemp.label == "No data" && noTemp.score == nil, "missing temp is No data")
 
+        let rainBundle = makeBundle(
+            utcOffset: offset,
+            current: ["temperature_2m": 74.0, "dewpoint_2m": 58.0, "relative_humidity_2m": 62.0, "wind_speed_10m": 6.0],
+            daily: [
+                "time": ["2020-01-01", "2020-01-02", today],
+                "temperature_2m_max": [70.0, 72.0, 76.0],
+                "precipitation_sum": [1.5, 0.15, 0.10],
+                "wind_speed_10m_max": [8.0, 8.0, 8.0]
+            ]
+        )
+        let rainMosquito = MosquitoSummary.from(weather: rainBundle)
+        check(abs(rainMosquito.rain48h - 0.25) < 0.0001, "48h rain sums yesterday and today only, got \(rainMosquito.rain48h)")
+
         print("ok")
     }
 }

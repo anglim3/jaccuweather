@@ -670,7 +670,7 @@ struct MosquitoSummary: Equatable {
         let precipArr = daily.numbers("precipitation_sum")
         var rain48h = 0.0
         if !precipArr.isEmpty {
-            let start = max(0, today - 2)
+            let start = max(0, today - 1)
             let end = min(precipArr.count - 1, today)
             if start <= end {
                 for idx in start...end {

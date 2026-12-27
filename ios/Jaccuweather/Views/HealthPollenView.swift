@@ -9,7 +9,7 @@ struct HealthPollenView: View {
     private var theme: JWPalette { JWPalette.forScheme(colorScheme) }
 
     var body: some View {
-        TabScreenScroll {
+        TabScreenScroll(scrollTo: LaunchArgs.anchor) {
             if model.showsWeatherSkeleton {
                 HealthSkeleton().transition(.opacity)
             } else if let weather = model.weather {
@@ -19,7 +19,7 @@ struct HealthPollenView: View {
                 VStack(alignment: .leading, spacing: JWMetrics.sectionGap) {
                     todayCard(weather)
                     if let airUV = airUVCard(weather) {
-                        airUV
+                        airUV.id("air-uv")
                     }
                     if let pollen = model.pollen, pollenHasReading(pollen) {
                         pollenCard(pollen)
@@ -509,8 +509,13 @@ struct HealthPollenView: View {
     @ViewBuilder
     private func tileIcon(symbol: String? = nil, icon: String? = nil, folder: String = "cards") -> some View {
         if let icon {
-            SVGIconView(fileName: icon + ".svg", folder: folder, pointSize: 22)
-                .frame(width: 28, height: 28)
+            SVGIconView(
+                fileName: icon + ".svg",
+                folder: folder,
+                pointSize: 22,
+                contentViewBox: icon == "water" ? "28 42 72 46" : nil
+            )
+            .frame(width: 28, height: 28)
         } else if let symbol {
             // A font-sized symbol grows with Dynamic Type and paints outside a
             // fixed frame, covering the title. Draw it to a fixed box instead.

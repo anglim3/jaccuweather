@@ -328,8 +328,13 @@ struct MethodologySheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if let icon {
-                    SVGIconView(fileName: icon + ".svg", folder: folder, pointSize: 18)
-                        .frame(width: 20, height: 20)
+                    SVGIconView(
+                        fileName: icon + ".svg",
+                        folder: folder,
+                        pointSize: 18,
+                        contentViewBox: icon == "water" ? "28 42 72 46" : nil
+                    )
+                    .frame(width: 20, height: 20)
                 } else if let symbol {
                     Image(systemName: symbol)
                         .foregroundStyle(tint)
