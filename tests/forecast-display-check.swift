@@ -65,20 +65,32 @@ func run() {
 
     check(ForecastDisplay.precipCue(chance: 0, amount: 0, snow: 0) == nil, "a dry day stays off the collapsed row")
     check(ForecastDisplay.precipCue(chance: 2, amount: 0.004, snow: 0) == nil, "a trace under 0.01 in stays off the row")
+    for trace in [0.0, 0.004, 0.01, 0.02, 0.04] {
+        for chance in [2, 14, 47, 80] {
+            check(
+                ForecastDisplay.precipCue(chance: chance, amount: trace, snow: 0) == nil,
+                "negligible rain \(trace) at \(chance)% stays off the collapsed row"
+            )
+        }
+    }
+    check(
+        ForecastDisplay.precipCue(chance: 48, amount: 0.05, snow: 0)
+            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "48%", amountText: "0.05\"", spoken: "48%, 0.05 inches rain"),
+        "threshold 0.05 in rain shows droplet cue with percent and inches"
+    )
     check(
         ForecastDisplay.precipCue(chance: 48, amount: 0.07, snow: 0)
             == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "48%", amountText: "0.07\"", spoken: "48%, 0.07 inches rain"),
         "rain shows both percentage and amount"
     )
     check(
-        ForecastDisplay.precipCue(chance: 18, amount: 0, snow: 0)
-            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "18%", amountText: nil, spoken: "18% chance of rain"),
-        "rain chance only omits amount"
+        ForecastDisplay.precipCue(chance: 18, amount: nil, snow: 0) == nil,
+        "omitted rain total with low chance stays off the row"
     )
     check(
-        ForecastDisplay.precipCue(chance: 8, amount: 0.03, snow: 0)
-            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "8%", amountText: "0.03\"", spoken: "8%, 0.03 inches rain"),
-        "measurable rain with low positive chance shows both"
+        ForecastDisplay.precipCue(chance: 35, amount: nil, snow: 0)
+            == ForecastDisplay.PrecipCue(kind: .rain, chanceText: "35%", amountText: nil, spoken: "35% chance of rain"),
+        "omitted rain total with >=30% chance shows chance-only cue"
     )
     check(
         ForecastDisplay.precipCue(chance: nil, amount: 0.07, snow: 0)
@@ -94,6 +106,28 @@ func run() {
         ForecastDisplay.precipCue(chance: nil, amount: 0, snow: 0.1)
             == ForecastDisplay.PrecipCue(kind: .snow, chanceText: nil, amountText: "0.1\"", spoken: "0.1 inches snow"),
         "snow with nil chance omits percentage"
+    )
+    for rainCode in [51, 61, 80, 95] {
+        check(
+            ForecastDisplay.resolvedDailyWeatherCode(rainCode, precipProbability: 60, rainAmount: 0.01, snowAmount: 0) == 2,
+            "rain code \(rainCode) downgrades to partly cloudy on 0.01 in even at 60%"
+        )
+        check(
+            ForecastDisplay.resolvedDailyWeatherCode(rainCode, precipProbability: 60, rainAmount: 0.05, snowAmount: 0) == rainCode,
+            "rain code \(rainCode) is preserved on >= 0.05 in and > 30%"
+        )
+        check(
+            ForecastDisplay.resolvedDailyWeatherCode(rainCode, precipProbability: 25, rainAmount: 0.12, snowAmount: 0) == 2,
+            "rain code \(rainCode) downgrades when precip probability <= 30%"
+        )
+    }
+    check(
+        ForecastDisplay.resolvedDailyWeatherCode(73, precipProbability: 60, rainAmount: 0.0, snowAmount: 0.4) == 73,
+        "snow code is preserved when snowAmount > 0"
+    )
+    check(
+        ForecastDisplay.isNegligibleRain(amount: 0.01, snow: 0.2) == false,
+        "snow overrides negligible rain check"
     )
 
     check(ForecastDisplay.inches(0) == "0 in", "zero is 0 in")
