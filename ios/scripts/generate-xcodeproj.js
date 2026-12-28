@@ -206,6 +206,7 @@ const watchFilesInWidget = [
   'WatchPlaceLink.swift',
   'WatchPlacePlan.swift',
   'WatchPlaceStore.swift',
+  'WatchSpoken.swift',
 ];
 for (const name of watchFilesInWidget) {
   if (!watchIds[name]) throw new Error(name + ' missing from the Watch app sources');
